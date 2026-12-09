@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -18,6 +19,8 @@ public sealed class LogiClient : IDisposable
     };
 
     private readonly HttpClient _http;
+    private readonly SemaphoreSlim _refreshGate = new(1, 1);
+    private Task<bool>? _refreshInFlight;
     private string _baseUrl = "";
     private string? _accessToken;
     private string? _refreshToken;
@@ -28,6 +31,7 @@ public sealed class LogiClient : IDisposable
         _http = http ?? new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
     }
 
+    public string BaseUrl => _baseUrl;
     public string? AccessToken => _accessToken;
     public string? RefreshToken => _refreshToken;
     public string UserName => _userName;
@@ -55,10 +59,42 @@ public sealed class LogiClient : IDisposable
         return permissions.Any(HasPermission);
     }
 
-    public bool CanManageWarehouse => HasAnyPermission(LogiPermissions.WarehouseManage, LogiPermissions.LocationManage);
-    public bool CanAdjustStock => HasAnyPermission(LogiPermissions.StockAdjust, LogiPermissions.StockTransfer);
+    /// <summary>Crear campa + rejilla exige ambos claims en la API.</summary>
+    public bool CanManageWarehouse =>
+        HasPermission(LogiPermissions.WarehouseManage) && HasPermission(LogiPermissions.LocationManage);
+
+    /// <summary>Ajuste y transferencia de stock.</summary>
+    public bool CanAdjustStock =>
+        HasPermission(LogiPermissions.StockAdjust) && HasPermission(LogiPermissions.StockTransfer);
+
+    /// <summary>Aparcar también renombra la plaza: Adjust + Transfer + Location.Manage.</summary>
+    public bool CanPark =>
+        CanAdjustStock && HasPermission(LogiPermissions.LocationManage);
+    public bool CanReadStock => HasPermission(LogiPermissions.StockRead);
+    public bool CanManageMaterial => HasPermission(LogiPermissions.MaterialManage);
     public bool CanVerifyAudit => HasPermission(LogiPermissions.AuditVerify);
     public bool CanReadUsers => HasPermission(LogiPermissions.UserRead);
+    public bool CanChatRead => HasPermission(LogiPermissions.ChatRead);
+    public bool CanChatPost => HasPermission(LogiPermissions.ChatPost);
+    /// <summary>Visible si puede leer o publicar (chrome grueso). Preferir CanChatRead/CanChatPost en UI fina.</summary>
+    public bool CanChat => CanChatRead || CanChatPost;
+
+    public bool IsAdminOrGerente
+    {
+        get
+        {
+            if (!ClaimsKnown) return false;
+            return Roles.Any(r =>
+                string.Equals(r, "Admin", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(r, "Gerente", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(r, "GerenteLogistica", StringComparison.OrdinalIgnoreCase));
+        }
+    }
+
+    public bool CanManageBrand => IsAuthenticated && IsAdminOrGerente;
+
+    /// <summary>Se dispara tras un refresh JWT exitoso (para reenganchar SignalR chat).</summary>
+    public event Action? AccessTokenRefreshed;
 
     public void Configure(string baseUrl)
     {
@@ -70,12 +106,17 @@ public sealed class LogiClient : IDisposable
     public void RestoreSession(string baseUrl, string accessToken, string? refreshToken, string userName, Guid userId, string displayName)
     {
         Configure(baseUrl);
+        // Un refresh del mismo usuario cambia el access token. Los permisos siguen válidos
+        // hasta /me. ClearClaims solo si cambia el usuario o se vacían los tokens.
+        var userChanged = UserId != userId;
+        var tokensCleared = string.IsNullOrWhiteSpace(accessToken);
         _accessToken = accessToken;
         _refreshToken = refreshToken;
         _userName = userName;
         UserId = userId;
         DisplayName = displayName;
-        ClearClaims();
+        if (userChanged || tokensCleared)
+            ClearClaims();
         ApplyAuth();
     }
 
@@ -91,7 +132,8 @@ public sealed class LogiClient : IDisposable
 
     public async Task<bool> PingAsync(CancellationToken ct = default)
     {
-        var res = await _http.GetAsync(Url(LogiApiPaths.Ping), ct);
+        // /health/live es anónimo; /ping exige JWT interno.
+        var res = await _http.GetAsync(Url(LogiApiPaths.HealthLive), ct);
         return res.IsSuccessStatusCode;
     }
 
@@ -171,30 +213,75 @@ public sealed class LogiClient : IDisposable
 
     public async Task<bool> TryRefreshAsync(CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(_refreshToken))
-            return false;
+        Task<bool> flight;
+        var owner = false;
+        await _refreshGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (_refreshInFlight is { IsCompleted: false })
+            {
+                flight = _refreshInFlight;
+            }
+            else
+            {
+                if (string.IsNullOrWhiteSpace(_refreshToken))
+                    return false;
+                _refreshInFlight = RefreshTokensCoreAsync();
+                flight = _refreshInFlight;
+                owner = true;
+            }
+        }
+        finally
+        {
+            _refreshGate.Release();
+        }
+
+        try
+        {
+            return await flight.WaitAsync(ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (owner)
+                NotifyRefreshSubscribers(flight);
+        }
+    }
+
+    /// <summary>Un solo refresh en vuelo. El aviso a suscriptores va fuera del semáforo.</summary>
+    private async Task<bool> RefreshTokensCoreAsync()
+    {
         try
         {
             var res = await _http.PostAsJsonAsync(
                 Url(LogiApiPaths.Refresh),
                 new { refreshToken = _refreshToken },
                 JsonOptions,
-                ct);
+                CancellationToken.None).ConfigureAwait(false);
             if (!res.IsSuccessStatusCode)
                 return false;
-            var login = await res.Content.ReadFromJsonAsync<LogiLoginDto>(JsonOptions, ct);
+            var login = await res.Content.ReadFromJsonAsync<LogiLoginDto>(JsonOptions, CancellationToken.None)
+                .ConfigureAwait(false);
             if (login is null || string.IsNullOrWhiteSpace(login.AccessToken))
                 return false;
             _accessToken = login.AccessToken;
             if (!string.IsNullOrWhiteSpace(login.RefreshToken))
                 _refreshToken = login.RefreshToken;
             ApplyAuth();
+            await LoadMeAsync(CancellationToken.None).ConfigureAwait(false);
             return true;
         }
         catch
         {
             return false;
         }
+    }
+
+    private void NotifyRefreshSubscribers(Task<bool> flight)
+    {
+        if (!flight.IsCompletedSuccessfully || !flight.Result)
+            return;
+        try { AccessTokenRefreshed?.Invoke(); }
+        catch { /* ignore subscribers */ }
     }
 
     public async Task LogoutServerAsync(CancellationToken ct = default)
@@ -215,8 +302,15 @@ public sealed class LogiClient : IDisposable
         }
     }
 
-    public async Task<List<LogiWarehouseRow>> ListWarehousesAsync(CancellationToken ct = default) =>
-        await GetJsonAuthAsync<List<LogiWarehouseRow>>(LogiApiPaths.Warehouses, ct) ?? [];
+    public async Task<List<LogiWarehouseRow>> ListWarehousesAsync(
+        string? siteKind = null,
+        CancellationToken ct = default)
+    {
+        var path = string.IsNullOrWhiteSpace(siteKind)
+            ? LogiApiPaths.Warehouses
+            : $"{LogiApiPaths.Warehouses}?siteKind={Uri.EscapeDataString(siteKind.Trim())}";
+        return await GetJsonAuthAsync<List<LogiWarehouseRow>>(path, ct) ?? [];
+    }
 
     public async Task<LogiWarehouseRow> CreateWarehouseAsync(string code, string name, string siteKind = "Campa", CancellationToken ct = default)
     {
@@ -332,11 +426,95 @@ public sealed class LogiClient : IDisposable
             ?? throw new InvalidOperationException("update_material_failed");
     }
 
+    public async Task<byte[]> GetLabelPngAsync(
+        string format,
+        string value,
+        int? width = null,
+        int? height = null,
+        int? dpi = null,
+        CancellationToken ct = default)
+    {
+        var qs = new List<string>
+        {
+            $"format={Uri.EscapeDataString(format)}",
+            $"value={Uri.EscapeDataString(value)}",
+        };
+        if (width is > 0) qs.Add($"width={width.Value}");
+        if (height is > 0) qs.Add($"height={height.Value}");
+        if (dpi is > 0) qs.Add($"dpi={dpi.Value}");
+        ApplyAuth();
+        var res = await _http.GetAsync(Url($"{LogiApiPaths.LabelsPng}?{string.Join('&', qs)}"), ct);
+        if (res.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+        {
+            if (await TryRefreshAsync(ct))
+            {
+                ApplyAuth();
+                res = await _http.GetAsync(Url($"{LogiApiPaths.LabelsPng}?{string.Join('&', qs)}"), ct);
+            }
+        }
+
+        await EnsureSuccess(res, "label_png_failed", ct);
+        return await res.Content.ReadAsByteArrayAsync(ct);
+    }
+
+    public async Task<byte[]> GetGlobalLabelPngAsync(
+        Guid materialId,
+        string style = "passport",
+        string orientation = "portrait",
+        double widthMm = 100,
+        double heightMm = 150,
+        int dpi = 203,
+        CancellationToken ct = default)
+    {
+        var qs = new List<string>
+        {
+            $"style={Uri.EscapeDataString(style)}",
+            $"orientation={Uri.EscapeDataString(orientation)}",
+            $"widthMm={widthMm.ToString(CultureInfo.InvariantCulture)}",
+            $"heightMm={heightMm.ToString(CultureInfo.InvariantCulture)}",
+            $"dpi={dpi}",
+        };
+
+        ApplyAuth();
+        var url = Url($"{LogiApiPaths.MaterialLabelPng(materialId)}?{string.Join('&', qs)}");
+        var res = await _http.GetAsync(url, ct);
+        if (res.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+        {
+            if (await TryRefreshAsync(ct))
+            {
+                ApplyAuth();
+                res = await _http.GetAsync(url, ct);
+            }
+        }
+
+        if ((int)res.StatusCode == 422)
+        {
+            await using var stream = await res.Content.ReadAsStreamAsync(ct);
+            using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
+            var root = doc.RootElement;
+            var recW = root.TryGetProperty("recommendedWidthMm", out var w) ? w.GetDouble() : widthMm * 1.25;
+            var recH = root.TryGetProperty("recommendedHeightMm", out var h) ? h.GetDouble() : heightMm * 1.25;
+            var message = root.TryGetProperty("message", out var m) ? m.GetString() : null;
+            throw new GlobalLabelFitException(message ?? "label_fit_failed", recW, recH);
+        }
+
+        await EnsureSuccess(res, "label_png_failed", ct);
+        return await res.Content.ReadAsByteArrayAsync(ct);
+    }
+
     public async Task<List<LogiStockRow>> ListStockAsync(CancellationToken ct = default) =>
         await GetJsonAuthAsync<List<LogiStockRow>>(LogiApiPaths.Stock, ct) ?? [];
 
     public async Task<List<LogiMovementRow>> ListMovementsAsync(int limit = 200, CancellationToken ct = default) =>
         await GetJsonAuthAsync<List<LogiMovementRow>>($"{LogiApiPaths.StockMovements}?limit={limit}", ct) ?? [];
+
+    public async Task<LogiReconcileResult> ReconcileStockAsync(CancellationToken ct = default)
+    {
+        var res = await SendAuthAsync(HttpMethod.Post, LogiApiPaths.StockReconcile, new { }, ct);
+        await EnsureSuccess(res, "reconcile_failed", ct);
+        return (await res.Content.ReadFromJsonAsync<LogiReconcileResult>(JsonOptions, ct))
+            ?? new LogiReconcileResult { IsConsistent = true, Differences = [] };
+    }
 
     public async Task<LogiAuditPage> ListAuditEntriesAsync(
         int pageSize = 200,
@@ -427,6 +605,7 @@ public sealed class LogiClient : IDisposable
         Guid destinationLocationId,
         decimal quantity,
         string? reason = null,
+        string? idempotencyKey = null,
         CancellationToken ct = default)
     {
         var res = await SendAuthAsync(
@@ -441,7 +620,8 @@ public sealed class LogiClient : IDisposable
                 reason = string.IsNullOrWhiteSpace(reason) ? "putaway" : reason,
             },
             ct,
-            idempotency: true);
+            idempotency: true,
+            idempotencyKey: idempotencyKey);
         await EnsureSuccess(res, "putaway_failed", ct);
     }
 
@@ -452,6 +632,7 @@ public sealed class LogiClient : IDisposable
         Guid destinationLocationId,
         decimal quantity,
         string? reason = null,
+        string? idempotencyKey = null,
         CancellationToken ct = default)
     {
         var res = await SendAuthAsync(
@@ -467,7 +648,8 @@ public sealed class LogiClient : IDisposable
                 reason = string.IsNullOrWhiteSpace(reason) ? "relocate" : reason,
             },
             ct,
-            idempotency: true);
+            idempotency: true,
+            idempotencyKey: idempotencyKey);
         await EnsureSuccess(res, "location_transfer_failed", ct);
     }
 
@@ -475,8 +657,10 @@ public sealed class LogiClient : IDisposable
         Guid materialId,
         Guid warehouseId,
         decimal quantity,
+        string? idempotencyKey = null,
         CancellationToken ct = default) =>
-        await PostAdjustmentAsync(materialId, warehouseId, quantity, "Opening", "opening", ct);
+        await PostAdjustmentAsync(
+            materialId, warehouseId, quantity, "Opening", "opening", idempotencyKey, ct);
 
     public async Task PostAdjustmentAsync(
         Guid materialId,
@@ -484,6 +668,7 @@ public sealed class LogiClient : IDisposable
         decimal signedQuantity,
         string type,
         string reason,
+        string? idempotencyKey = null,
         CancellationToken ct = default)
     {
         var res = await SendAuthAsync(
@@ -498,7 +683,8 @@ public sealed class LogiClient : IDisposable
                 reason,
             },
             ct,
-            idempotency: true);
+            idempotency: true,
+            idempotencyKey: idempotencyKey);
         await EnsureSuccess(res, "adjustment_failed", ct);
     }
 
@@ -515,7 +701,97 @@ public sealed class LogiClient : IDisposable
         }).ToList();
     }
 
-    public void Dispose() => _http.Dispose();
+    public async Task<List<ChatChannelDto>> GetChatChannelsAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            return await GetJsonAuthAsync<List<ChatChannelDto>>(LogiApiPaths.ChatChannels, ct) ?? [];
+        }
+        catch (AggregateException ex)
+        {
+            throw UnwrapAggregate(ex);
+        }
+    }
+
+    public async Task<ChatChannelDto> OpenDirectChatAsync(Guid otherUserId, CancellationToken ct = default)
+    {
+        var res = await SendAuthAsync(
+            HttpMethod.Post,
+            LogiApiPaths.ChatDirect,
+            new { otherUserId },
+            ct);
+        await EnsureSuccess(res, "chat_direct_failed", ct);
+        return (await res.Content.ReadFromJsonAsync<ChatChannelDto>(JsonOptions, ct))!;
+    }
+
+    public async Task<List<ChatMessageDto>> GetChatMessagesAsync(
+        Guid channelId,
+        DateTimeOffset? beforeUtc = null,
+        int take = 50,
+        CancellationToken ct = default)
+    {
+        var path = LogiApiPaths.ChatMessages(channelId) + $"?take={take}";
+        if (beforeUtc is { } before)
+            path += $"&beforeUtc={Uri.EscapeDataString(before.ToString("O"))}";
+        try
+        {
+            return await GetJsonAuthAsync<List<ChatMessageDto>>(path, ct) ?? [];
+        }
+        catch (AggregateException ex)
+        {
+            throw UnwrapAggregate(ex);
+        }
+    }
+
+    public async Task<ChatMessageDto> PostChatMessageAsync(
+        Guid channelId,
+        string body,
+        string? clientApp = "vehiculos",
+        CancellationToken ct = default)
+    {
+        var res = await SendAuthAsync(
+            HttpMethod.Post,
+            LogiApiPaths.ChatMessages(channelId),
+            new { body, clientApp },
+            ct);
+        await EnsureSuccess(res, "chat_post_failed", ct);
+        return (await res.Content.ReadFromJsonAsync<ChatMessageDto>(JsonOptions, ct))!;
+    }
+
+    public async Task MarkChatReadAsync(Guid channelId, CancellationToken ct = default)
+    {
+        var res = await SendAuthAsync(
+            HttpMethod.Post,
+            LogiApiPaths.ChatRead(channelId),
+            new { },
+            ct);
+        await EnsureSuccess(res, "chat_read_failed", ct);
+    }
+
+    public void Dispose()
+    {
+        _http.Dispose();
+        _refreshGate.Dispose();
+    }
+
+    /// <summary>Recarga roles y permisos. No relanza el refresh si /me responde 401.</summary>
+    private async Task LoadMeAsync(CancellationToken ct)
+    {
+        try
+        {
+            ApplyAuth();
+            using var res = await _http.GetAsync(Url(LogiApiPaths.Me), ct);
+            if (!res.IsSuccessStatusCode)
+                return;
+            var me = await res.Content.ReadFromJsonAsync<LogiMeDto>(JsonOptions, ct);
+            if (me is not null)
+                ApplyMe(me);
+        }
+        catch
+        {
+            // El access token nuevo sigue válido; los permisos anteriores se conservan.
+        }
+    }
 
     private void ApplyMe(LogiMeDto me)
     {
@@ -535,6 +811,12 @@ public sealed class LogiClient : IDisposable
         Roles = [];
         Permissions = [];
         ClaimsKnown = true;
+    }
+
+    private static Exception UnwrapAggregate(AggregateException ex)
+    {
+        var inner = ex.Flatten().InnerExceptions.FirstOrDefault() ?? ex.InnerException;
+        return inner ?? ex;
     }
 
     private void ClearClaims()
@@ -559,14 +841,19 @@ public sealed class LogiClient : IDisposable
         string path,
         object? body,
         CancellationToken ct,
-        bool idempotency = false)
+        bool idempotency = false,
+        string? idempotencyKey = null)
     {
         ApplyAuth();
+        // Key de negocio (opcional) o una por llamada; el retry 401 reutiliza la misma.
+        var key = idempotency
+            ? (string.IsNullOrWhiteSpace(idempotencyKey) ? Guid.NewGuid().ToString("N") : idempotencyKey.Trim())
+            : null;
         async Task<HttpResponseMessage> Once()
         {
             using var req = new HttpRequestMessage(method, Url(path));
-            if (idempotency)
-                req.Headers.TryAddWithoutValidation("Idempotency-Key", Guid.NewGuid().ToString("N"));
+            if (key is not null)
+                req.Headers.TryAddWithoutValidation("Idempotency-Key", key);
             if (body is not null)
                 req.Content = JsonContent.Create(body, options: JsonOptions);
             return await _http.SendAsync(req, ct);
@@ -608,11 +895,71 @@ public sealed class LogiClient : IDisposable
                     ? "login_failed"
                     : "session_expired");
         var err = (await res.Content.ReadAsStringAsync(ct)).Trim();
+        var problem = TryFormatProblem(err);
+        if (problem is not null)
+            throw new InvalidOperationException(problem);
         var useBody = err.Length is > 0 and < 64
             && !err.Contains('{')
             && !err.Contains(' ')
             && !err.Contains('\n');
         throw new InvalidOperationException(useBody ? err : fallback);
+    }
+
+    /// <summary>ProblemDetails: title, detail y extensions.code (o code en la raíz).</summary>
+    private static string? TryFormatProblem(string err)
+    {
+        if (err.Length == 0 || err[0] != '{')
+            return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(err);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                return null;
+            var root = doc.RootElement;
+            var title = ReadJsonString(root, "title");
+            var detail = ReadJsonString(root, "detail");
+            var code = ReadJsonString(root, "code");
+            if (code is null
+                && TryGetPropertyIgnoreCase(root, "extensions", out var ext)
+                && ext.ValueKind == JsonValueKind.Object)
+                code = ReadJsonString(ext, "code");
+            if (title is null && detail is null && code is null)
+                return null;
+            var parts = new List<string>(3);
+            if (!string.IsNullOrWhiteSpace(code)) parts.Add(code!);
+            if (!string.IsNullOrWhiteSpace(title)) parts.Add(title!);
+            if (!string.IsNullOrWhiteSpace(detail)
+                && !string.Equals(detail, title, StringComparison.Ordinal))
+                parts.Add(detail!);
+            var msg = string.Join(" · ", parts);
+            return msg.Length <= 500 ? msg : msg[..500];
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static bool TryGetPropertyIgnoreCase(JsonElement obj, string name, out JsonElement value)
+    {
+        foreach (var prop in obj.EnumerateObject())
+        {
+            if (prop.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
+            {
+                value = prop.Value;
+                return true;
+            }
+        }
+
+        value = default;
+        return false;
+    }
+
+    private static string? ReadJsonString(JsonElement obj, string name)
+    {
+        if (!TryGetPropertyIgnoreCase(obj, name, out var value) || value.ValueKind != JsonValueKind.String)
+            return null;
+        return value.GetString();
     }
 
     private sealed class LogiLoginDto
@@ -646,8 +993,24 @@ public static class LogiPermissions
     public const string StockAdjust = "Stock.Adjust";
     public const string StockTransfer = "Stock.Transfer";
     public const string StockRead = "Stock.Read";
+    public const string MaterialManage = "Material.Manage";
     public const string AuditVerify = "Audit.Verify";
     public const string UserRead = "User.Read";
+    public const string ChatRead = "Chat.Read";
+    public const string ChatPost = "Chat.Post";
+}
+
+public sealed class GlobalLabelFitException : Exception
+{
+    public GlobalLabelFitException(string message, double recommendedWidthMm, double recommendedHeightMm)
+        : base(message)
+    {
+        RecommendedWidthMm = recommendedWidthMm;
+        RecommendedHeightMm = recommendedHeightMm;
+    }
+
+    public double RecommendedWidthMm { get; }
+    public double RecommendedHeightMm { get; }
 }
 
 public sealed class LogiWarehouseRow
@@ -656,6 +1019,8 @@ public sealed class LogiWarehouseRow
     public string Code { get; set; } = "";
     public string Name { get; set; } = "";
     public string SiteKind { get; set; } = "";
+    public bool IsActive { get; set; } = true;
+    public string LifecycleStatus { get; set; } = "Active";
 }
 
 public sealed class LogiLocationRow
@@ -699,6 +1064,8 @@ public sealed class LogiStockRow
     public decimal Quantity { get; set; }
     public Guid? LocationId { get; set; }
     public string? LocationCode { get; set; }
+    /// <summary>StockView: Available, Quality, Blocked o Damaged. Vacío = Available.</summary>
+    public string? Status { get; set; }
 }
 
 public sealed class LogiMovementRow
@@ -710,6 +1077,21 @@ public sealed class LogiMovementRow
     public decimal SignedQuantity { get; set; }
     public DateTimeOffset PostedUtc { get; set; }
     public string? Reason { get; set; }
+}
+
+public sealed class LogiReconcileDifference
+{
+    public Guid MaterialId { get; set; }
+    public Guid WarehouseId { get; set; }
+    public decimal BalanceQuantity { get; set; }
+    public decimal LedgerQuantity { get; set; }
+    public decimal Difference { get; set; }
+}
+
+public sealed class LogiReconcileResult
+{
+    public bool IsConsistent { get; set; }
+    public List<LogiReconcileDifference> Differences { get; set; } = [];
 }
 
 public sealed class LogiAuditEntryRow

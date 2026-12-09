@@ -1,0 +1,136 @@
+%PDF-1.4
+1 0 obj<< /Type /Catalog /Pages 2 0 R >>endobj
+2 0 obj<< /Type /Pages /Kids [4 0 R 6 0 R] /Count 2 >>endobj
+3 0 obj<< /Length 3231 >>stream
+BT /F2 11 Tf 40 770 Td (Gestion almacen de vehiculos) Tj ET
+0.35 g 40 758 532 0.6 re f
+BT /F1 8 Tf 470 24 Td (1 / 2) Tj ET
+BT /F1 10 Tf 40 742 Td
+/F2 11 Tf (Guía · Gestión almacén de vehículos) Tj
+0 -13 Td /F1 10 Tf () Tj
+0 -13 Td /F1 10 Tf (Fecha: 2026-12-08 \(Europe/Madrid\) · Release 1.1.0) Tj
+0 -13 Td /F1 10 Tf (PDF: docs/Guia-Gestion-Almacen-Vehiculos.pdf) Tj
+0 -13 Td /F1 10 Tf () Tj
+0 -13 Td /F1 10 Tf (Cliente PC y Android para aparcamiento en campa contra Logi) Tj
+0 -13 Td /F1 10 Tf (Compass\(https://github.com/OtherIndieProjects/logi-compass\).) Tj
+0 -13 Td /F1 10 Tf () Tj
+0 -13 Td /F1 10 Tf (App hermana de productos:) Tj
+0 -13 Td /F1 10 Tf (GestionAlmacenProductos\(https://github.com/OtherIndieProjects/gestion-almacen-productos\).) Tj
+0 -13 Td /F1 10 Tf (Para crear otra app \(p. ej. Ventas\), ver en Logi Compass docs/es/crear-app-logi-compass.md.) Tj
+0 -13 Td /F1 10 Tf () Tj
+0 -13 Td /F2 11 Tf (Qué hace) Tj
+0 -13 Td /F1 10 Tf () Tj
+0 -13 Td /F1 10 Tf (- Lista solo almacenes con SiteKind=Campa \(sin mezclar naves de producto\).) Tj
+0 -13 Td /F1 10 Tf (- Aparca / corrige / libera por modelo + BIN + fila/puesto.) Tj
+0 -13 Td /F1 10 Tf (- Mapa de plazas, historial, registros y usuarios \(según permisos\).) Tj
+0 -13 Td /F1 10 Tf (- Etiquetas de vehículo: BIN en Code128/QR o pasaporte del modelo \(material Logi\). Sin) Tj
+0 -13 Td /F1 10 Tf (EAN/ITF-14.) Tj
+0 -13 Td /F1 10 Tf (- Marca de empresa \(nombre/logo\): solo Admin o Gerente.) Tj
+0 -13 Td /F1 10 Tf (- Chat interno vía Logi \(canales global / departamento / DM\).) Tj
+0 -13 Td /F1 10 Tf () Tj
+0 -13 Td /F2 11 Tf (Permisos Logi útiles) Tj
+0 -13 Td /F1 10 Tf () Tj
+0 -13 Td /F1 10 Tf (Permiso  Uso en esta app) Tj
+0 -13 Td /F1 10 Tf (Stock.Read  Ver stock, actualizar listas, etiquetas) Tj
+0 -13 Td /F1 10 Tf (Stock.Adjust / Stock.Transfer  Aparcar y liberar) Tj
+0 -13 Td /F1 10 Tf (Warehouse.Manage / Location.Manage  Crear campa y rejilla) Tj
+0 -13 Td /F1 10 Tf (Material.Manage  Alta de modelos al aparcar uno nuevo) Tj
+0 -13 Td /F1 10 Tf (Audit.Verify  Exportar auditoría completa) Tj
+0 -13 Td /F1 10 Tf (User.Read  Listar usuarios) Tj
+0 -13 Td /F1 10 Tf (Chat.Read / Chat.Post  Ver chat / enviar mensajes y DM) Tj
+0 -13 Td /F1 10 Tf (Rol Admin / Gerente  Menú Empresa \(PC\) y marca \(móvil\); catálogo de app) Tj
+0 -13 Td /F1 10 Tf () Tj
+0 -13 Td /F2 11 Tf (Catálogo PC ? móvil) Tj
+0 -13 Td /F1 10 Tf () Tj
+0 -13 Td /F1 10 Tf (El catálogo \(catalog.json\) es local por dispositivo y por app. Los operarios solo ven) Tj
+0 -13 Td /F1 10 Tf (campas/modelos incluidos.) Tj
+0 -13 Td /F1 10 Tf () Tj
+0 -13 Td /F1 10 Tf (No comparta el JSON exportado de GestionAlmacenProductos con esta app \(ni al revés\): son) Tj
+0 -13 Td /F1 10 Tf (maestros y siteKind distintos \(Campa vs Almacén\).) Tj
+0 -13 Td /F1 10 Tf () Tj
+0 -13 Td /F1 10 Tf (1. En PC \(Admin/Gerente\): Catálogo ? marcar campas/materiales ? Guardar.) Tj
+0 -13 Td /F1 10 Tf (2. Exportar... ? guarda catalog.json y lo copia al portapapeles.) Tj
+0 -13 Td /F1 10 Tf (3. En Android: Catálogo ? pegar JSON o abrir el archivo ? Importar.) Tj
+0 -13 Td /F1 10 Tf (4. Sin importar, un operario en el móvil verá cero campas.) Tj
+0 -13 Td /F1 10 Tf () Tj
+0 -13 Td /F2 11 Tf (BIN entre campas) Tj
+ET
+
+endstream
+endobj
+4 0 obj<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 3 0 R /Resources << /Font << /F1 7 0 R /F2 8 0 R >> >> >>endobj
+5 0 obj<< /Length 3222 >>stream
+BT /F2 11 Tf 40 770 Td (Gestion almacen de vehiculos) Tj ET
+0.35 g 40 758 532 0.6 re f
+BT /F1 8 Tf 470 24 Td (2 / 2) Tj ET
+BT /F1 10 Tf 40 742 Td
+/F1 10 Tf () Tj
+0 -13 Td /F1 10 Tf (Si el mismo BIN está en otra campa, al aparcarlo en el destino sale de la campa anterior. Si) Tj
+0 -13 Td /F1 10 Tf (el aparcamiento falla, el vehículo vuelve a su plaza de origen. No queda duplicado.) Tj
+0 -13 Td /F1 10 Tf () Tj
+0 -13 Td /F2 11 Tf (Liberar) Tj
+0 -13 Td /F1 10 Tf () Tj
+0 -13 Td /F1 10 Tf (El operario solo libera un modelo que esté en su catálogo y activo. Con un código escrito se) Tj
+0 -13 Td /F1 10 Tf (libera ese vehículo. Sin código, y tras confirmar, se vacía la plaza. Una plaza con nombre y) Tj
+0 -13 Td /F1 10 Tf (sin salida registrada no se da por libre.) Tj
+0 -13 Td /F1 10 Tf () Tj
+0 -13 Td /F2 11 Tf (Confirmación e idempotencia) Tj
+0 -13 Td /F1 10 Tf () Tj
+0 -13 Td /F1 10 Tf (Las mutaciones \(aparcar, liberar, crear campa, importar catálogo, reset de marca, logout\)) Tj
+0 -13 Td /F1 10 Tf (piden confirmación Sí/No, bloquean el botón mientras corre la petición y muestran un estado) Tj
+0 -13 Td /F1 10 Tf (OK al terminar. Cada aparcamiento/liberación usa keys Idempotency-Key de operación hacia) Tj
+0 -13 Td /F1 10 Tf (Logi \(anti doble post en retry 401\).) Tj
+0 -13 Td /F1 10 Tf () Tj
+0 -13 Td /F2 11 Tf (Chat entre apps) Tj
+0 -13 Td /F1 10 Tf () Tj
+0 -13 Td /F1 10 Tf (El Chat usa la API/hub de Logi \(/api/v1/internal/chat/*, /hubs/chat\). Vehículos y Productos) Tj
+0 -13 Td /F1 10 Tf (\(y otras apps\) hablan entre sí vía el servidor; no hay P2P. Permisos: Chat.Read \(ver\) y) Tj
+0 -13 Td /F1 10 Tf (Chat.Post \(enviar/DM\). Detalle de contrato: Logi Compass docs/es/api-guia.md §4.9.) Tj
+0 -13 Td /F1 10 Tf () Tj
+0 -13 Td /F1 10 Tf (Tras el login, la app se suscribe a todos los canales visibles del hub para toasts/badges;) Tj
+0 -13 Td /F1 10 Tf (cambiar o cerrar la ventana de chat solo cambia el historial REST del canal activo \(no corta) Tj
+0 -13 Td /F1 10 Tf (las notificaciones en vivo\). El hub vive en el puerto interno \(5088\), no en el portal.) Tj
+0 -13 Td /F1 10 Tf () Tj
+0 -13 Td /F2 11 Tf (Etiquetas \(PC\)) Tj
+0 -13 Td /F1 10 Tf () Tj
+0 -13 Td /F1 10 Tf (Menú Etiquetas:) Tj
+0 -13 Td /F1 10 Tf () Tj
+0 -13 Td /F1 10 Tf (1. Modo BIN: genera Code128 o QR del BIN \(auto elige por longitud\).) Tj
+0 -13 Td /F1 10 Tf (2. Modo Pasaporte modelo: usa GET /materials/{id}/label.png si el modelo existe en Logi.) Tj
+0 -13 Td /F1 10 Tf (3. Buscar en campa rellena título/modelo desde el vehículo aparcado.) Tj
+0 -13 Td /F1 10 Tf () Tj
+0 -13 Td /F1 10 Tf (Tamaños típicos: 50×30, 58×40, 70×40, 100×70, 100×150 mm o personalizado.) Tj
+0 -13 Td /F1 10 Tf () Tj
+0 -13 Td /F2 11 Tf (Arranque) Tj
+0 -13 Td /F1 10 Tf () Tj
+0 -13 Td /F1 10 Tf (1. Servidor Logi en http://127.0.0.1:5088 \(o IP de red\).) Tj
+0 -13 Td /F1 10 Tf (2. Abrir dist/pc/GestionAlmacenVehiculos.PC.exe o la APK en dist/android/.) Tj
+0 -13 Td /F1 10 Tf (3. Iniciar sesión con usuario Logi.) Tj
+0 -13 Td /F1 10 Tf () Tj
+0 -13 Td /F2 11 Tf (Compilar y tests) Tj
+0 -13 Td /F1 10 Tf () Tj
+0 -13 Td /F1 10 Tf (.\\build-pc.ps1) Tj
+0 -13 Td /F1 10 Tf (dotnet test GestionAlmacenVehiculos.sln -c Release) Tj
+0 -13 Td /F1 10 Tf () Tj
+ET
+
+endstream
+endobj
+6 0 obj<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 5 0 R /Resources << /Font << /F1 7 0 R /F2 8 0 R >> >> >>endobj
+7 0 obj<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>endobj
+8 0 obj<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>endobj
+xref
+0 9
+0000000000 65535 f 
+0000000009 00000 n 
+0000000056 00000 n 
+0000000117 00000 n 
+0000003398 00000 n 
+0000003532 00000 n 
+0000006804 00000 n 
+0000006938 00000 n 
+0000007033 00000 n 
+trailer<< /Size 9 /Root 1 0 R >>
+startxref
+7133
+%%EOF

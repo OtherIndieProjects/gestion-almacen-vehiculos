@@ -7,7 +7,8 @@ Trabaja contra [Logi Compass](https://github.com/OtherIndieProjects/logi-compass
 ## Requisitos
 
 - Servidor **Logi Compass** en marcha (API en `http://127.0.0.1:5088` por defecto).
-- Usuario con permisos de almacén / stock.
+- Usuario con permisos de stock / almacén (`Stock.Read`; para aparcar: `Stock.Adjust` + `Stock.Transfer` + `Location.Manage`).
+- Solo se usan almacenes **Campa** (no naves de producto).
 
 ## Descargas
 
@@ -22,7 +23,13 @@ Trabaja contra [Logi Compass](https://github.com/OtherIndieProjects/logi-compass
 2. Abre el `.exe` o instala la APK.
 3. Inicia sesión con tu usuario de Logi.
 
-En el PC puedes ver el mapa, aparcar, corregir posiciones, consultar el historial y personalizar nombre/logo de la empresa (menú **Empresa**). En el móvil se aparca desde el campo; la marca se puede cambiar en la pantalla de acceso.
+En el PC: **Ubicaciones** (mapa de plazas, Excel Layout/Ocupación/Plano), aparcar/corregir/liberar, historial, **Etiquetas** (BIN Code128/QR o pasaporte de modelo), **Chat** y **Empresa** (nombre/logo; solo Admin o Gerente). El Excel importa solo diseño de zonas (nunca stock).
+
+El catálogo (`catalog.json`) es **local por dispositivo y por app** (no mezclar con el de Productos). Admin/Gerente en PC marca campas/modelos y **Exportar…**; en Android, **Catálogo** → importar ese JSON. Sin importar, el operario móvil ve cero campas.
+
+App hermana: [GestionAlmacenProductos](https://github.com/OtherIndieProjects/gestion-almacen-productos). Otras apps (p. ej. Ventas): ver en Logi Compass `docs/es/crear-app-logi-compass.md`.
+
+Guía detallada: [docs/es/Guia-Gestion-Almacen-Vehiculos.md](docs/es/Guia-Gestion-Almacen-Vehiculos.md) · [PDF](docs/Guia-Gestion-Almacen-Vehiculos.pdf).
 
 ## Personalizar nombre y logo
 
@@ -50,10 +57,11 @@ Ejemplo de `branding.json`:
 
 Si no hay carpeta junto al ejecutable, se usa lo guardado en `%LocalAppData%\GestionAlmacenVehiculos\branding\` (editor de la propia app).
 
-## Compilar
+## Compilar y tests
 
 ```powershell
 .\build-pc.ps1
+dotnet test GestionAlmacenVehiculos.sln -c Release
 dotnet publish src\GestionAlmacenVehiculos.Mobile\GestionAlmacenVehiculos.Mobile.csproj `
   -c Release -f net9.0-android -p:AndroidPackageFormat=apk -o dist\android
 ```

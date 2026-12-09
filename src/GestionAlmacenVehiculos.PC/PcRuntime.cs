@@ -1,5 +1,6 @@
 using System.IO;
 using GestionAlmacenVehiculos.Shared.Branding;
+using GestionAlmacenVehiculos.Shared.Catalog;
 using GestionAlmacenVehiculos.Shared.Logi;
 
 namespace GestionAlmacenVehiculos.PC;
@@ -10,18 +11,29 @@ public sealed class PcRuntime
 
     public PcSettings Settings { get; } = PcSettings.Load();
     public LogiClient Client { get; } = new();
+    public LogiChatHub ChatHub { get; }
     public ParkingMapper Mapper { get; }
+    public AppCatalogStore Catalog { get; }
     public BrandProfile Brand { get; private set; } = BrandStore.CreateDefault();
     public string? BrandLogoPath { get; private set; }
     public string BrandWriteDirectory { get; private set; } = BrandStore.DefaultUserBrandingDirectory();
 
     private PcRuntime()
     {
-        var historyPath = Path.Combine(
+        var appData = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "GestionAlmacenVehiculos",
-            "park-history.json");
-        Mapper = new ParkingMapper(Client, historyPath);
+            "GestionAlmacenVehiculos");
+        var historyPath = Path.Combine(appData, "park-history.json");
+        Catalog = new AppCatalogStore(Path.Combine(appData, "catalog.json"));
+        ChatHub = new LogiChatHub(Client);
+        Mapper = new ParkingMapper(Client, historyPath, Catalog);
+        Client.AccessTokenRefreshed += () =>
+        {
+            try { PersistSession(); }
+            catch { /* el login siguiente vuelve a guardar */ }
+            if (ChatHub.IsConnected || Client.CanChatRead)
+                _ = ChatHub.ReconnectAfterTokenRefreshAsync();
+        };
         ReloadBrand();
 
         try

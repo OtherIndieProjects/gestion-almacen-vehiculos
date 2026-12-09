@@ -5,4 +5,10 @@
     <Nullable>enable</Nullable>
     <RootNamespace>GestionAlmacenVehiculos.Shared</RootNamespace>
   </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" Version="8.0.11" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="GestionAlmacenVehiculos.Shared.Tests" />
+  </ItemGroup>
 </Project>

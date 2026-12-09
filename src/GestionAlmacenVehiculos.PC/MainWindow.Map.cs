@@ -7,6 +7,7 @@ using GestionAlmacenVehiculos.PC.Localization;
 using GestionAlmacenVehiculos.PC.Map;
 using GestionAlmacenVehiculos.PC.Ui;
 using GestionAlmacenVehiculos.Shared.Dtos;
+using GestionAlmacenVehiculos.Shared.Logi;
 
 namespace GestionAlmacenVehiculos.PC;
 
@@ -31,7 +32,6 @@ public partial class MainWindow
         MapZoneColorBox.Items.Clear();
         foreach (var c in ZonePalette)
             MapZoneColorBox.Items.Add(new ZoneColorItem(c));
-        MapZoneColorBox.DisplayMemberPath = nameof(ZoneColorItem.Hex);
         MapZoneColorBox.SelectedValuePath = nameof(ZoneColorItem.Hex);
         MapZoneColorBox.SelectedIndex = 0;
         MapZoneNameBox.Text = Loc.Instance["MapZoneDefault"];
@@ -51,8 +51,11 @@ public partial class MainWindow
         MapExportButton.Content = L["MapExportExcel"];
         MapImportButton.Content = L["MapImportExcel"];
         MapRefreshButton.Content = L["Refresh"];
+        MapHoldButton.Content = L["HoldSlot"];
+        MapOrphansButton.Content = L["Orphans"];
         MapLegendFreeText.Text = L["MapLegendFree"];
         MapLegendOccText.Text = L["MapLegendOcc"];
+        MapLegendBlockedText.Text = L["MapLegendBlocked"];
         MapChartFillTitle.Text = L["MapChartFill"];
         MapChartFreeOccTitle.Text = L["MapChartFreeOcc"];
         MapChartZonesTitle.Text = L["ChartZoneOcc"];
@@ -195,7 +198,9 @@ public partial class MainWindow
         }
 
         var wh = _warehouses.FirstOrDefault(w => w.Id == id);
-        if (wh is null || wh.Rows < 1 || wh.Columns < 1)
+        var gridRows = wh is null ? 0 : Math.Max(wh.Rows, wh.SpanRows);
+        var gridCols = wh is null ? 0 : Math.Max(wh.Columns, wh.SpanColumns);
+        if (wh is null || gridRows < 1 || gridCols < 1)
         {
             MapSelectionText.Text = L["MapNoGrid"];
             return;
@@ -204,10 +209,10 @@ public partial class MainWindow
         var cellW = (_mapLayout.Meta.CellW > 0 ? _mapLayout.Meta.CellW : 56) * _mapZoom;
         var cellH = (_mapLayout.Meta.CellH > 0 ? _mapLayout.Meta.CellH : 44) * _mapZoom;
         const double pad = 28;
-        MapCanvas.Width = pad + wh.Columns * cellW + 16;
-        MapCanvas.Height = pad + wh.Rows * cellH + 16;
+        MapCanvas.Width = pad + gridCols * cellW + 16;
+        MapCanvas.Height = pad + gridRows * cellH + 16;
 
-        for (var c = 1; c <= wh.Columns; c++)
+        for (var c = 1; c <= gridCols; c++)
         {
             var lbl = new TextBlock
             {
@@ -221,9 +226,10 @@ public partial class MainWindow
         }
 
         var occ = _current.Where(v => v.WarehouseId == id)
-            .ToDictionary(v => (v.Row, v.Position));
+            .GroupBy(v => (v.Row, v.Position))
+            .ToDictionary(g => g.Key, g => g.First());
 
-        for (var row = 1; row <= wh.Rows; row++)
+        for (var row = 1; row <= gridRows; row++)
         {
             var rowLbl = new TextBlock
             {
@@ -235,13 +241,17 @@ public partial class MainWindow
             Canvas.SetTop(rowLbl, pad + (row - 1) * cellH + cellH / 2 - 7);
             MapCanvas.Children.Add(rowLbl);
 
-            for (var col = 1; col <= wh.Columns; col++)
+            for (var col = 1; col <= gridCols; col++)
             {
                 var zone = WarehouseLayoutStore.FindZone(_mapLayout, row, col);
                 var occupied = occ.TryGetValue((row, col), out var vehicle);
+                var slotOff = wh.InactiveSlots.Contains((row, col));
+                var held = slotOff || (occupied && ParkingMapper.IsHeldOccupancy(vehicle!.StockStatus));
                 var selected = _selectedCell is { } s && s.Row == row && s.Col == col;
                 Brush bg;
-                if (zone is not null)
+                if (slotOff || (held && zone is null))
+                    bg = new SolidColorBrush(System.Windows.Media.Color.FromArgb(230, 180, 83, 9));
+                else if (zone is not null)
                     bg = SafeBrush(zone.ColorHex, (Brush)FindResource("SurfaceMutedBrush"));
                 else if (occupied)
                     bg = new SolidColorBrush(System.Windows.Media.Color.FromArgb(220, 15, 118, 110));
@@ -251,9 +261,12 @@ public partial class MainWindow
                 var cellStack = new Grid();
                 if (occupied && zone is not null)
                 {
+                    var overlay = held
+                        ? System.Windows.Media.Color.FromArgb(160, 180, 83, 9)
+                        : System.Windows.Media.Color.FromArgb(120, 15, 118, 110);
                     cellStack.Children.Add(new Border
                     {
-                        Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(120, 15, 118, 110)),
+                        Background = new SolidColorBrush(overlay),
                     });
                 }
                 cellStack.Children.Add(new TextBlock
@@ -295,7 +308,7 @@ public partial class MainWindow
                     Cursor = Cursors.Hand,
                     Tag = (row, col),
                     ToolTip = occupied
-                        ? $"{vehicle!.Bin} · {vehicle.Model}" + (string.IsNullOrWhiteSpace(vehicle.Color) || vehicle.Color == "—" ? "" : $" · {vehicle.Color}")
+                        ? OccupancyTip(vehicle!)
                         : (zone?.Name ?? $"{row}/{col}"),
                     Child = cellStack,
                 };
@@ -305,6 +318,16 @@ public partial class MainWindow
                 _mapCells[(row, col)] = border;
             }
         }
+    }
+
+    private static string OccupancyTip(VehicleRowVm vehicle)
+    {
+        var tip = $"{vehicle.Bin} · {vehicle.Model}";
+        if (!string.IsNullOrWhiteSpace(vehicle.Color) && vehicle.Color != "—")
+            tip += $" · {vehicle.Color}";
+        if (ParkingMapper.IsHeldOccupancy(vehicle.StockStatus))
+            tip += $" · {vehicle.StockStatus}";
+        return tip;
     }
 
     private static string Trunc(string s, int n) =>
@@ -382,6 +405,8 @@ public partial class MainWindow
         {
             _selectedCell = (row, col);
             RebuildMapCanvas();
+            if (!_busy)
+                ApplyPermissionGates();
             if (MapWarehouseBox.SelectedValue is Guid whId)
             {
                 if (_warehouses.Any(w => w.Id == whId))
@@ -551,7 +576,7 @@ public partial class MainWindow
                     Row = v.Row,
                     Position = v.Position,
                     UserDisplayName = v.UserDisplayName,
-                    CreatedAtUtc = v.CreatedAtUtc == default ? DateTime.UtcNow : v.CreatedAtUtc,
+                    CreatedAtUtc = v.CreatedAtUtc,
                 }).ToList();
             try
             {
@@ -639,6 +664,42 @@ public partial class MainWindow
             MapWarehouseBox.SelectedValue = keep;
         else if (_warehouses.Count > 0)
             MapWarehouseBox.SelectedIndex = 0;
+    }
+
+    private async void MapHold_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy) return;
+        if (!_rt.Client.IsAuthenticated)
+        {
+            MessageBox.Show(Loc.Instance["NeedLogin"], Title);
+            return;
+        }
+        if (!_rt.Client.HasPermission(LogiPermissions.LocationManage))
+        {
+            MessageBox.Show(Loc.Instance["NeedPermission"], Title);
+            return;
+        }
+        if (_selectedCell is not { } cell || MapWarehouseBox.SelectedValue is not Guid id)
+        {
+            MessageBox.Show(Loc.Instance["MapNeedCell"], Title);
+            return;
+        }
+
+        if (!TryBeginBusy()) return;
+        try
+        {
+            var active = await _rt.Mapper.ToggleSlotActiveAsync(id, cell.Row, cell.Col);
+            ShowStatusOk(active ? Loc.Instance["SlotReleased"] : Loc.Instance["SlotHeld"]);
+            await RefreshDataAsync(force: true);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(Loc.Instance.FormatError(ex), Title);
+        }
+        finally
+        {
+            SetBusy(false);
+        }
     }
 
     private sealed class ZoneListItem(ZoneDef zone)

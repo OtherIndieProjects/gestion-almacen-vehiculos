@@ -2,6 +2,13 @@ namespace GestionAlmacenVehiculos.Mobile.Services;
 
 public sealed class AppSettings
 {
+    private readonly object _secureGate = new();
+    private string? _token;
+    private string? _refreshToken;
+    private bool _tokenWritten;
+    private bool _refreshWritten;
+    private readonly Task _secureReady;
+
     private const string KeyHostIp = "host_ip";
     private const string KeyHostPort = "host_port";
     private const string KeyToken = "token";
@@ -14,6 +21,14 @@ public sealed class AppSettings
     private const string SecurePasswordKey = "host_password";
     private const string SecureTokenKey = "access_token";
     private const string SecureRefreshKey = "refresh_token_secure";
+
+    public AppSettings()
+    {
+        _secureReady = LoadSecureAsync();
+    }
+
+    /// <summary>Espera la lectura de SecureStorage sin bloquear el hilo de UI.</summary>
+    public Task EnsureSecureLoadedAsync() => _secureReady;
 
     public string HostIp
     {
@@ -60,14 +75,40 @@ public sealed class AppSettings
 
     public string? Token
     {
-        get => ReadSecureOrMigrate(SecureTokenKey, KeyToken);
-        set => WriteSecure(SecureTokenKey, KeyToken, value);
+        get
+        {
+            lock (_secureGate)
+                return _token;
+        }
+        set
+        {
+            lock (_secureGate)
+            {
+                _token = value;
+                _tokenWritten = true;
+            }
+
+            _ = PersistSecureAsync(SecureTokenKey, KeyToken, value);
+        }
     }
 
     public string? RefreshToken
     {
-        get => ReadSecureOrMigrate(SecureRefreshKey, KeyRefresh);
-        set => WriteSecure(SecureRefreshKey, KeyRefresh, value);
+        get
+        {
+            lock (_secureGate)
+                return _refreshToken;
+        }
+        set
+        {
+            lock (_secureGate)
+            {
+                _refreshToken = value;
+                _refreshWritten = true;
+            }
+
+            _ = PersistSecureAsync(SecureRefreshKey, KeyRefresh, value);
+        }
     }
 
     public string UserId
@@ -103,6 +144,9 @@ public sealed class AppSettings
     public bool HasHostConfigured =>
         !string.IsNullOrWhiteSpace(HostIp) && HostPort is > 0 and < 65536;
 
+    /// <summary>Tras Salir, el siguiente login no entra solo (terminal compartido).</summary>
+    public bool SkipAutoLoginOnce { get; set; }
+
     public async Task SetPasswordAsync(string? password)
     {
         if (string.IsNullOrEmpty(password))
@@ -123,6 +167,9 @@ public sealed class AppSettings
         RefreshToken = null;
         UserId = "";
         DisplayName = "";
+        // Shared handhelds: Salir must drop the stored password so OnAppearing cannot auto-login.
+        try { SecureStorage.Default.Remove(SecurePasswordKey); }
+        catch { /* best-effort */ }
     }
 
     public void ApplyHost(string ip, int port)
@@ -131,11 +178,24 @@ public sealed class AppSettings
         HostPort = port;
     }
 
-    private static string? ReadSecureOrMigrate(string secureKey, string legacyPrefKey)
+    private async Task LoadSecureAsync()
+    {
+        var token = await ReadSecureOrMigrateAsync(SecureTokenKey, KeyToken).ConfigureAwait(false);
+        var refresh = await ReadSecureOrMigrateAsync(SecureRefreshKey, KeyRefresh).ConfigureAwait(false);
+        lock (_secureGate)
+        {
+            if (!_tokenWritten)
+                _token = token;
+            if (!_refreshWritten)
+                _refreshToken = refresh;
+        }
+    }
+
+    private static async Task<string?> ReadSecureOrMigrateAsync(string secureKey, string legacyPrefKey)
     {
         try
         {
-            var secure = SecureStorage.Default.GetAsync(secureKey).GetAwaiter().GetResult();
+            var secure = await SecureStorage.Default.GetAsync(secureKey).ConfigureAwait(false);
             if (!string.IsNullOrEmpty(secure))
                 return secure;
         }
@@ -146,7 +206,7 @@ public sealed class AppSettings
         {
             try
             {
-                SecureStorage.Default.SetAsync(secureKey, legacy).GetAwaiter().GetResult();
+                await SecureStorage.Default.SetAsync(secureKey, legacy).ConfigureAwait(false);
                 Preferences.Default.Remove(legacyPrefKey);
             }
             catch { /* keep legacy readable once */ }
@@ -156,19 +216,19 @@ public sealed class AppSettings
         return null;
     }
 
-    private static void WriteSecure(string secureKey, string legacyPrefKey, string? value)
+    private static async Task PersistSecureAsync(string secureKey, string legacyPrefKey, string? value)
     {
-        Preferences.Default.Remove(legacyPrefKey);
         try
         {
+            Preferences.Default.Remove(legacyPrefKey);
             if (string.IsNullOrEmpty(value))
                 SecureStorage.Default.Remove(secureKey);
             else
-                SecureStorage.Default.SetAsync(secureKey, value).GetAwaiter().GetResult();
+                await SecureStorage.Default.SetAsync(secureKey, value).ConfigureAwait(false);
         }
         catch
         {
-            throw new InvalidOperationException("secure_storage_failed");
+            // Fire-and-forget: no GetResult en el hilo de UI. La sesión sigue en memoria.
         }
     }
 }

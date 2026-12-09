@@ -56,6 +56,12 @@ public class LoginPage : ContentPage
         _saveBrandBtn.Clicked += (_, _) => SaveBrand();
         _resetBrandBtn.Clicked += (_, _) =>
         {
+            if (!_api.CanManageBrand)
+            {
+                _status.TextColor = Color.FromArgb("#B45309");
+                _status.Text = _loc["NeedPermission"];
+                return;
+            }
             _pendingLogoPath = null;
             _brand.ResetToVehicle();
             ApplyBrandUi();
@@ -84,7 +90,18 @@ public class LoginPage : ContentPage
         };
         ApplyLang();
         ApplyBrandUi();
+        ApplyBrandVisibility();
         Appearing += async (_, _) => await OnAppearingAsync();
+    }
+
+    private void ApplyBrandVisibility()
+    {
+        var allow = _api.IsAuthenticated && _api.CanManageBrand;
+        _brandSection.IsVisible = allow;
+        _brandName.IsVisible = allow;
+        _pickLogoBtn.IsVisible = allow;
+        _saveBrandBtn.IsVisible = allow;
+        _resetBrandBtn.IsVisible = allow;
     }
 
     private async Task OnAppearingAsync()
@@ -97,6 +114,15 @@ public class LoginPage : ContentPage
         _user.Text = _settings.Username;
         _pass.Text = await _settings.GetPasswordAsync() ?? "";
         ApplyBrandUi();
+        ApplyBrandVisibility();
+
+        if (_settings.SkipAutoLoginOnce)
+        {
+            _settings.SkipAutoLoginOnce = false;
+            _pass.Text = "";
+            _status.Text = _loc["NeedLogin"];
+            return;
+        }
 
         if (!_settings.HasHostConfigured)
         {
@@ -107,22 +133,26 @@ public class LoginPage : ContentPage
         if (!TryApplyHostFromUi(out _))
             return;
 
+        await _settings.EnsureSecureLoadedAsync();
         if (!string.IsNullOrWhiteSpace(_settings.Token))
         {
             try
             {
                 if (await _api.ValidateSessionAsync())
                 {
+                    ApplyBrandVisibility();
                     await GoMainAsync();
                     return;
                 }
             }
             catch { /* caer a login */ }
             _settings.ClearSession();
+            ApplyBrandVisibility();
         }
 
         var savedUser = _settings.Username;
         var savedPass = await _settings.GetPasswordAsync();
+        // Contraseña borrada en Salir: no reentrar en un terminal compartido.
         if (!string.IsNullOrWhiteSpace(savedUser) && !string.IsNullOrWhiteSpace(savedPass))
         {
             try
@@ -192,6 +222,12 @@ public class LoginPage : ContentPage
 
     private async Task PickLogoAsync()
     {
+        if (!_api.CanManageBrand)
+        {
+            _status.TextColor = Color.FromArgb("#B45309");
+            _status.Text = _loc["NeedPermission"];
+            return;
+        }
         try
         {
             var result = await MediaPicker.Default.PickPhotoAsync();
@@ -208,6 +244,12 @@ public class LoginPage : ContentPage
 
     private void SaveBrand()
     {
+        if (!_api.CanManageBrand)
+        {
+            _status.TextColor = Color.FromArgb("#B45309");
+            _status.Text = _loc["NeedPermission"];
+            return;
+        }
         var name = (_brandName.Text ?? "").Trim();
         if (name.Length < 1) name = BrandDefaults.ProductName;
         var profile = _brand.Profile.Clone();

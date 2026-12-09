@@ -61,10 +61,51 @@ public sealed class LayoutExcelService
             occSheet.Cell(or, 4).Value = v.Color ?? "";
             occSheet.Cell(or, 5).Value = v.Model;
             occSheet.Cell(or, 6).Value = v.UserDisplayName;
-            occSheet.Cell(or, 7).Value = v.CreatedAtUtc.ToLocalTime().ToString("g");
+            occSheet.Cell(or, 7).Value = TimestampText.FormatLocal(v.CreatedAtUtc);
             or++;
         }
         occSheet.Columns().AdjustToContents();
+
+        // Plano: dibujo técnico de zonas (solo diseño; no se importa ocupación).
+        var plano = wb.Worksheets.Add("Plano");
+        plano.Cell(1, 1).Value = "Plano zonas (diseño)";
+        plano.Cell(1, 1).Style.Font.Bold = true;
+        plano.Range(1, 1, 1, Math.Max(2, cols + 1)).Merge();
+        plano.Cell(2, 1).Value = "Fila\\Col";
+        plano.Cell(2, 1).Style.Font.Bold = true;
+        for (var col = 1; col <= cols; col++)
+        {
+            plano.Cell(2, col + 1).Value = col;
+            plano.Cell(2, col + 1).Style.Font.Bold = true;
+            plano.Cell(2, col + 1).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+        }
+
+        for (var row = 1; row <= rows; row++)
+        {
+            plano.Cell(row + 2, 1).Value = row;
+            plano.Cell(row + 2, 1).Style.Font.Bold = true;
+            for (var col = 1; col <= cols; col++)
+            {
+                var cell = plano.Cell(row + 2, col + 1);
+                var zone = WarehouseLayoutStore.FindZone(layout, row, col);
+                cell.Value = zone?.Name ?? "";
+                cell.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                cell.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
+                cell.Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
+                if (zone is not null && TryParseHex(zone.ColorHex, out var color))
+                {
+                    cell.Style.Fill.BackgroundColor = XLColor.FromColor(color);
+                    cell.Style.Font.FontColor = ContrastInk(color);
+                }
+            }
+        }
+
+        plano.Column(1).Width = 10;
+        for (var col = 1; col <= cols; col++)
+            plano.Column(col + 1).Width = 12;
+        for (var row = 1; row <= rows; row++)
+            plano.Row(row + 2).Height = 22;
+
         wb.SaveAs(filePath);
     }
 
@@ -73,7 +114,12 @@ public sealed class LayoutExcelService
         using var wb = new XLWorkbook(filePath);
         var sheet = wb.Worksheets.FirstOrDefault(w =>
                         string.Equals(w.Name, "Layout", StringComparison.OrdinalIgnoreCase))
+                    ?? wb.Worksheets.FirstOrDefault(w =>
+                        string.Equals(w.Name, "Plano", StringComparison.OrdinalIgnoreCase))
                     ?? wb.Worksheets.First();
+
+        if (string.Equals(sheet.Name, "Plano", StringComparison.OrdinalIgnoreCase))
+            return ImportPlano(sheet, warehouseId);
 
         var header = sheet.Row(1);
         int Col(string name)
@@ -150,6 +196,53 @@ public sealed class LayoutExcelService
         return (doc, maxRow, maxCol, whCode);
     }
 
+    private static (WarehouseLayoutDoc Layout, int MaxRow, int MaxCol, string? WarehouseCode) ImportPlano(
+        IXLWorksheet sheet,
+        Guid warehouseId)
+    {
+        // Matriz: fila 2 = cabeceras de columna; col 1 = nº de fila; celdas = nombre de zona.
+        var doc = new WarehouseLayoutDoc { WarehouseId = warehouseId };
+        var zonesByName = new Dictionary<string, ZoneDef>(StringComparer.OrdinalIgnoreCase);
+        var maxRow = 0;
+        var maxCol = 0;
+        var lastRow = sheet.LastRowUsed()?.RowNumber() ?? 2;
+        var lastCol = sheet.LastColumnUsed()?.ColumnNumber() ?? 1;
+
+        for (var excelRow = 3; excelRow <= lastRow; excelRow++)
+        {
+            if (!int.TryParse(sheet.Cell(excelRow, 1).GetString(), out var row) || row < 1)
+                continue;
+            maxRow = Math.Max(maxRow, row);
+            for (var excelCol = 2; excelCol <= lastCol; excelCol++)
+            {
+                var colHeader = sheet.Cell(2, excelCol).GetString().Trim();
+                if (!int.TryParse(colHeader, out var col) || col < 1)
+                    col = excelCol - 1;
+                maxCol = Math.Max(maxCol, col);
+
+                var cell = sheet.Cell(excelRow, excelCol);
+                var zoneName = cell.GetString().Trim();
+                if (string.IsNullOrWhiteSpace(zoneName))
+                    continue;
+
+                if (!zonesByName.TryGetValue(zoneName, out var zone))
+                {
+                    var fill = cell.Style.Fill.BackgroundColor;
+                    var color = fill.ColorType == XLColorType.Color
+                        ? $"#{fill.Color.R:X2}{fill.Color.G:X2}{fill.Color.B:X2}"
+                        : PickColor(zonesByName.Count);
+                    zone = new ZoneDef { Name = zoneName, ColorHex = color };
+                    zonesByName[zoneName] = zone;
+                    doc.Zones.Add(zone);
+                }
+
+                WarehouseLayoutStore.AssignCell(doc, zone, row, col);
+            }
+        }
+
+        return (doc, maxRow, maxCol, null);
+    }
+
     private static string PickColor(int index)
     {
         string[] palette =
@@ -157,5 +250,30 @@ public sealed class LayoutExcelService
             "#0F766E", "#B45309", "#1D4ED8", "#7C3AED", "#BE123C", "#047857", "#A16207", "#334155"
         ];
         return palette[index % palette.Length];
+    }
+
+    private static bool TryParseHex(string? hex, out System.Drawing.Color color)
+    {
+        color = default;
+        if (string.IsNullOrWhiteSpace(hex) || hex.Length < 7 || hex[0] != '#')
+            return false;
+        try
+        {
+            var r = Convert.ToByte(hex.Substring(1, 2), 16);
+            var g = Convert.ToByte(hex.Substring(3, 2), 16);
+            var b = Convert.ToByte(hex.Substring(5, 2), 16);
+            color = System.Drawing.Color.FromArgb(r, g, b);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static XLColor ContrastInk(System.Drawing.Color fill)
+    {
+        var luminance = (0.299 * fill.R) + (0.587 * fill.G) + (0.114 * fill.B);
+        return luminance > 160 ? XLColor.Black : XLColor.White;
     }
 }

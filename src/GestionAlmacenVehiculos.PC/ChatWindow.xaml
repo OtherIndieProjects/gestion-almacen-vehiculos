@@ -1,0 +1,48 @@
+<Window x:Class="GestionAlmacenVehiculos.PC.ChatWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Chat - Logi Compass" Height="520" Width="780"
+        WindowStartupLocation="CenterOwner">
+  <Grid Margin="12">
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="220"/>
+      <ColumnDefinition Width="*"/>
+    </Grid.ColumnDefinitions>
+    <DockPanel Grid.Column="0" Margin="0,0,8,0">
+      <TextBlock DockPanel.Dock="Top" Text="Canales" FontWeight="SemiBold" Margin="0,0,0,8"/>
+      <ComboBox x:Name="UserCombo" DockPanel.Dock="Bottom" Margin="0,8,0,0"
+                DisplayMemberPath="DisplayName"/>
+      <Button x:Name="OpenDmButton" DockPanel.Dock="Bottom" Content="Abrir privado" Margin="0,8,0,0" Click="OpenDm_Click"/>
+      <ListBox x:Name="ChannelList" DisplayMemberPath="ListLabel" SelectionChanged="ChannelList_SelectionChanged"/>
+    </DockPanel>
+    <DockPanel Grid.Column="1">
+      <TextBlock x:Name="ChannelTitle" DockPanel.Dock="Top" FontWeight="SemiBold" Margin="0,0,0,8"/>
+      <TextBlock x:Name="HubStatusText" DockPanel.Dock="Top" FontSize="11" Foreground="#64748B" Margin="0,0,0,6"/>
+      <Grid DockPanel.Dock="Bottom" Margin="0,8,0,0">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*"/>
+          <ColumnDefinition Width="Auto"/>
+        </Grid.ColumnDefinitions>
+        <TextBox x:Name="ComposeBox" AcceptsReturn="True" Height="56" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"/>
+        <Button x:Name="SendButton" Grid.Column="1" Content="Enviar" Margin="8,0,0,0" Width="88" Click="Send_Click"/>
+      </Grid>
+      <Button x:Name="LoadOlderButton" DockPanel.Dock="Bottom" Content="Cargar anteriores" Margin="0,0,0,8" Click="LoadOlder_Click"/>
+      <ListBox x:Name="MessageList">
+        <ListBox.ItemTemplate>
+          <DataTemplate>
+            <StackPanel Margin="0,0,0,6">
+              <TextBlock FontWeight="SemiBold">
+                <Run Text="{Binding AuthorUserName}"/>
+                <Run Text=" - "/>
+                <Run Text="{Binding ClientApp}"/>
+                <Run Text=" - "/>
+                <Run Text="{Binding CreatedUtc, StringFormat={}{0:g}}"/>
+              </TextBlock>
+              <TextBlock Text="{Binding Body}" TextWrapping="Wrap"/>
+            </StackPanel>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+    </DockPanel>
+  </Grid>
+</Window>

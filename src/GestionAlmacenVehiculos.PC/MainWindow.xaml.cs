@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
+using System.Windows.Data;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -11,6 +12,7 @@ using GestionAlmacenVehiculos.PC.Localization;
 using GestionAlmacenVehiculos.PC.Ui;
 using GestionAlmacenVehiculos.Shared.Branding;
 using GestionAlmacenVehiculos.Shared.Dtos;
+using GestionAlmacenVehiculos.Shared.Logi;
 
 namespace GestionAlmacenVehiculos.PC;
 
@@ -24,9 +26,13 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<VehicleRowVm> _history = [];
     private readonly ObservableCollection<ActivityRowVm> _registros = [];
     private bool _refreshing;
+    private int _refreshGeneration;
     private bool _busy;
     private DispatcherTimer? _actionToastTimer;
     private string? _pendingLogoPath;
+    private int _chatUnread;
+    private ChatWindow? _openChat;
+    private bool _helpAttached;
 
     public MainWindow()
     {
@@ -37,6 +43,7 @@ public partial class MainWindow : Window
         HistoryGrid.ItemsSource = _history;
         RegistrosGrid.ItemsSource = _registros;
         HistoryFilter.TextChanged += (_, _) => ScheduleFilterRefresh();
+        WireCurrentBinFilter();
         RegistrosFilter.TextChanged += (_, _) => ScheduleFilterRefresh();
         RegistrosKindBox.SelectionChanged += (_, _) =>
         {
@@ -44,9 +51,14 @@ public partial class MainWindow : Window
             _ = RefreshDataAsync();
         };
         _refreshTimer.Tick += async (_, _) => await RefreshDataAsync();
+        _rt.ChatHub.MessageReceived += OnSessionChatMessage;
+        ChatToast.Handler = (title, body) => ShowActionStatus($"{title}: {body}", ok: true);
         InitMapUi();
+        InitLabelsUi();
         ApplyBrandToChrome();
+        UpdateChatBadge();
         ApplyLanguage();
+        ApplyAuthNavVisibility();
         ShowPanel(PanelConnection);
     }
 
@@ -150,10 +162,12 @@ public partial class MainWindow : Window
                 if (await _rt.Client.ValidateSessionAsync())
                 {
                     _rt.PersistSession();
+                    await StartChatSessionAsync();
                     await RefreshDataAsync();
                 }
                 else
                 {
+                    await StopChatSessionAsync();
                     _rt.Client.ClearSession();
                     _rt.Settings.ClearSession();
                     _rt.Settings.Save();
@@ -168,6 +182,8 @@ public partial class MainWindow : Window
     private void Window_Closing(object sender, System.ComponentModel.CancelEventArgs e)
     {
         _refreshTimer.Stop();
+        _rt.ChatHub.MessageReceived -= OnSessionChatMessage;
+        _ = StopChatSessionAsync();
         SaveSettingsFromUi(true);
     }
 
@@ -185,6 +201,22 @@ public partial class MainWindow : Window
         NavHistory.Content = L["NavHistory"];
         NavRegistros.Content = L["NavRegistros"];
         NavUsers.Content = L["NavUsers"];
+        NavLabels.Content = L["NavLabels"];
+        LabelsHintText.Text = L["LabelsHint"];
+        LblLabelMode.Text = L["LabelMode"];
+        LblLabelFormat.Text = L["LabelFormat"];
+        LblLabelMedia.Text = L["LabelMedia"];
+        LblLabelCopies.Text = L["LabelCopies"];
+        LblLabelBin.Text = L["LabelBin"];
+        LblLabelModel.Text = L["LabelModel"];
+        LblLabelTitle.Text = L["LabelTitle"];
+        LblLabelCustomW.Text = L["LabelCustomW"];
+        LblLabelCustomH.Text = L["LabelCustomH"];
+        LblLabelPreview.Text = L["LabelPreview"];
+        LabelResolveButton.Content = L["LabelResolve"];
+        LabelPreviewButton.Content = L["LabelPreviewBtn"];
+        LabelPrintButton.Content = L["LabelPrint"];
+        RefreshLabelModeItems();
         BrandHintText.Text = L["BrandHint"];
         LblBrandProduct.Text = L["BrandProduct"];
         LblBrandDisplay.Text = L["BrandDisplay"];
@@ -216,6 +248,7 @@ public partial class MainWindow : Window
         WhRows.ToolTip = L["Rows"];
         WhCols.ToolTip = L["Columns"];
         CreateWhButton.Content = L["CreateWarehouse"];
+        AppCatalogButton.Content = L["AppCatalog"];
         RefreshWhButton.Content = L["Refresh"];
         RefreshUsersButton.Content = L["Refresh"];
         RefreshCurrentButton.Content = L["Refresh"];
@@ -233,6 +266,9 @@ public partial class MainWindow : Window
         ParkFormHint.Text = L["ParkFormHint"];
         ParkButton.Content = L["Park"];
         UnparkButton.Content = L["Unpark"];
+        ScanBinButton.Content = L["ScanBin"];
+        OrphansButton.Content = L["Orphans"];
+        LblCurrentBinFilter.Text = L["FilterCurrentBin"];
         LblParkWarehouse.Text = L["ParkWarehouse"];
         LblParkModel.Text = L["ParkModel"];
         LblParkBin.Text = L["ParkBin"];
@@ -260,9 +296,33 @@ public partial class MainWindow : Window
         ExportRegistrosJsonButton.Content = L["ExportJson"];
         ApplyGridHeaders(L);
         FillRegistrosKinds(L);
+        AttachHelpUiOnce();
         UpdatePageTitle();
         UpdateSessionStatus();
         UpdateEmptyHints();
+    }
+
+    private void AttachHelpUiOnce()
+    {
+        if (_helpAttached) return;
+        _helpAttached = true;
+        InfoHelpUi.AttachToTitle(PageTitle, HelpTexts.Keys.Connection, this);
+        InfoHelpUi.AttachBeside(LblServerUrl, HelpTexts.Keys.ServerUrl, this);
+        InfoHelpUi.AttachBeside(LblWhName, HelpTexts.Keys.WarehouseCreate, this);
+        InfoHelpUi.AttachBeside(LblWhRows, HelpTexts.Keys.WarehouseCreate, this);
+        InfoHelpUi.AttachBeside(LblWhCols, HelpTexts.Keys.WarehouseCreate, this);
+        InfoHelpUi.AttachBeside(LblParkBin, HelpTexts.Keys.Bin, this);
+        InfoHelpUi.AttachBeside(LblParkColor, HelpTexts.Keys.Color, this);
+        InfoHelpUi.AttachBeside(LblParkModel, HelpTexts.Keys.Model, this);
+        InfoHelpUi.AttachBeside(LblParkRow, HelpTexts.Keys.Slot, this);
+        InfoHelpUi.AttachBeside(LblParkPos, HelpTexts.Keys.Slot, this);
+        InfoHelpUi.AttachBeside(LblParkNotes, HelpTexts.Keys.Notes, this);
+        InfoHelpUi.AttachBeside(LblParkWarehouse, HelpTexts.Keys.Current, this);
+        InfoHelpUi.AttachAfter(ParkButton, HelpTexts.Keys.Park, this);
+        InfoHelpUi.AttachBeside(LblLabelMode, HelpTexts.Keys.LabelMode, this);
+        InfoHelpUi.AttachBeside(LblLabelBin, HelpTexts.Keys.LabelBin, this);
+        InfoHelpUi.AttachBeside(LblLabelFormat, HelpTexts.Keys.LabelFormat, this);
+        InfoHelpUi.AttachBeside(LblLabelMedia, HelpTexts.Keys.LabelMedia, this);
     }
 
     private void UpdateWindowTitle()
@@ -320,14 +380,17 @@ public partial class MainWindow : Window
     private void UpdatePageTitle()
     {
         var L = Loc.Instance;
-        if (NavBrand.IsChecked == true) PageTitle.Text = L["NavBrand"];
-        else if (NavWarehouses.IsChecked == true) PageTitle.Text = L["NavWarehouses"];
-        else if (NavCurrent.IsChecked == true) PageTitle.Text = L["NavCurrent"];
-        else if (NavMap.IsChecked == true) PageTitle.Text = L["NavMap"];
-        else if (NavHistory.IsChecked == true) PageTitle.Text = L["NavHistory"];
-        else if (NavRegistros.IsChecked == true) PageTitle.Text = L["NavRegistros"];
-        else if (NavUsers.IsChecked == true) PageTitle.Text = L["NavUsers"];
-        else PageTitle.Text = L["NavConnection"];
+        string helpKey;
+        if (NavBrand.IsChecked == true) { PageTitle.Text = L["NavBrand"]; helpKey = HelpTexts.Keys.Brand; }
+        else if (NavWarehouses.IsChecked == true) { PageTitle.Text = L["NavWarehouses"]; helpKey = HelpTexts.Keys.Warehouses; }
+        else if (NavCurrent.IsChecked == true) { PageTitle.Text = L["NavCurrent"]; helpKey = HelpTexts.Keys.Current; }
+        else if (NavMap.IsChecked == true) { PageTitle.Text = L["NavMap"]; helpKey = HelpTexts.Keys.Map; }
+        else if (NavHistory.IsChecked == true) { PageTitle.Text = L["NavHistory"]; helpKey = HelpTexts.Keys.History; }
+        else if (NavRegistros.IsChecked == true) { PageTitle.Text = L["NavRegistros"]; helpKey = HelpTexts.Keys.Registros; }
+        else if (NavUsers.IsChecked == true) { PageTitle.Text = L["NavUsers"]; helpKey = HelpTexts.Keys.Users; }
+        else if (NavLabels.IsChecked == true) { PageTitle.Text = L["NavLabels"]; helpKey = HelpTexts.Keys.Labels; }
+        else { PageTitle.Text = L["NavConnection"]; helpKey = HelpTexts.Keys.Connection; }
+        InfoHelpUi.SetTitleHelpKey(helpKey);
     }
 
     private void LangButton_Click(object sender, RoutedEventArgs e)
@@ -342,6 +405,24 @@ public partial class MainWindow : Window
     private void Nav_Checked(object sender, RoutedEventArgs e)
     {
         if (!IsLoaded) return;
+        if (!_rt.Client.IsAuthenticated
+            && sender is FrameworkElement fe
+            && !ReferenceEquals(fe, NavConnection))
+        {
+            NavConnection.IsChecked = true;
+            ShowPanel(PanelConnection);
+            UpdatePageTitle();
+            return;
+        }
+
+        if (NavBrand.IsChecked == true && !_rt.Client.CanManageBrand)
+        {
+            NavConnection.IsChecked = true;
+            ShowPanel(PanelConnection);
+            UpdatePageTitle();
+            return;
+        }
+
         if (NavBrand.IsChecked == true) ShowPanel(PanelBrand);
         else if (NavWarehouses.IsChecked == true) ShowPanel(PanelWarehouses);
         else if (NavCurrent.IsChecked == true) ShowPanel(PanelCurrent);
@@ -349,6 +430,7 @@ public partial class MainWindow : Window
         else if (NavHistory.IsChecked == true) ShowPanel(PanelHistory);
         else if (NavRegistros.IsChecked == true) ShowPanel(PanelRegistros);
         else if (NavUsers.IsChecked == true) ShowPanel(PanelUsers);
+        else if (NavLabels.IsChecked == true) ShowPanel(PanelLabels);
         else ShowPanel(PanelConnection);
         UpdatePageTitle();
         if (NavBrand.IsChecked == true)
@@ -369,11 +451,20 @@ public partial class MainWindow : Window
         PanelHistory.Visibility = Visibility.Collapsed;
         PanelRegistros.Visibility = Visibility.Collapsed;
         PanelUsers.Visibility = Visibility.Collapsed;
+        PanelLabels.Visibility = Visibility.Collapsed;
         panel.Visibility = Visibility.Visible;
+    }
+
+    private bool EnsureCanManageBrand()
+    {
+        if (_rt.Client.CanManageBrand) return true;
+        MessageBox.Show(Loc.Instance["NeedPermission"], Title);
+        return false;
     }
 
     private void BrandPickLogo_Click(object sender, RoutedEventArgs e)
     {
+        if (!EnsureCanManageBrand()) return;
         var dlg = new Microsoft.Win32.OpenFileDialog
         {
             Filter = "Image|*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif|PNG|*.png|JPEG|*.jpg;*.jpeg",
@@ -385,6 +476,7 @@ public partial class MainWindow : Window
 
     private void BrandClearLogo_Click(object sender, RoutedEventArgs e)
     {
+        if (!EnsureCanManageBrand()) return;
         _pendingLogoPath = null;
         try { _rt.ClearBrandLogo(); } catch { /* ignore */ }
         ApplyBrandToChrome();
@@ -393,6 +485,7 @@ public partial class MainWindow : Window
 
     private void BrandSave_Click(object sender, RoutedEventArgs e)
     {
+        if (!EnsureCanManageBrand()) return;
         var profile = new BrandProfile
         {
             ProductName = BrandProductBox.Text ?? "",
@@ -416,26 +509,43 @@ public partial class MainWindow : Window
         }
     }
 
-    private void BrandReset_Click(object sender, RoutedEventArgs e)
+    private async void BrandReset_Click(object sender, RoutedEventArgs e)
     {
-        _pendingLogoPath = null;
-        var defaults = BrandStore.CreateDefault();
+        if (_busy) return;
+        if (!EnsureCanManageBrand()) return;
+        var L = Loc.Instance;
+        if (MessageBox.Show(
+                L["BrandResetConfirm"],
+                L["Confirm"],
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question) != MessageBoxResult.Yes)
+            return;
+
+        if (!TryBeginBusy()) return;
         try
         {
+            await Dispatcher.Yield(DispatcherPriority.Background);
+            _pendingLogoPath = null;
+            var defaults = BrandStore.CreateDefault();
             _rt.SaveBrand(defaults);
             try { _rt.ClearBrandLogo(); } catch { /* ignore */ }
             _rt.SaveBrand(BrandStore.CreateDefault());
             ApplyBrandToChrome();
-            ShowStatusOk(Loc.Instance["BrandSaved"]);
+            ShowStatusOk(L["BrandSaved"]);
         }
         catch (Exception ex)
         {
-            MessageBox.Show(Loc.Instance.FormatError(ex), Title);
+            MessageBox.Show(L.FormatError(ex), Title);
+        }
+        finally
+        {
+            SetBusy(false);
         }
     }
 
     private void BrandOpenFolder_Click(object sender, RoutedEventArgs e)
     {
+        if (!EnsureCanManageBrand()) return;
         try
         {
             Directory.CreateDirectory(_rt.BrandWriteDirectory);
@@ -500,7 +610,41 @@ public partial class MainWindow : Window
                 ? Visibility.Visible
                 : Visibility.Collapsed;
 
+        ApplyAuthNavVisibility();
         ApplyPermissionGates();
+    }
+
+    private void ApplyAuthNavVisibility()
+    {
+        var loggedIn = _rt.Client.IsAuthenticated;
+        var vis = loggedIn ? Visibility.Visible : Visibility.Collapsed;
+        NavWarehouses.Visibility = vis;
+        NavCurrent.Visibility = vis;
+        NavMap.Visibility = vis;
+        NavHistory.Visibility = vis;
+        NavRegistros.Visibility = vis;
+        NavUsers.Visibility = vis;
+        NavLabels.Visibility = vis;
+        NavBrand.Visibility = loggedIn && _rt.Client.CanManageBrand
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        NavConnection.Visibility = Visibility.Visible;
+
+        if (!loggedIn)
+        {
+            if (NavConnection.IsChecked != true)
+                NavConnection.IsChecked = true;
+            ShowPanel(PanelConnection);
+            UpdatePageTitle();
+            return;
+        }
+
+        if (NavBrand.IsChecked == true && !_rt.Client.CanManageBrand)
+        {
+            NavConnection.IsChecked = true;
+            ShowPanel(PanelConnection);
+            UpdatePageTitle();
+        }
     }
 
     private void ApplyPermissionGates()
@@ -509,16 +653,51 @@ public partial class MainWindow : Window
         var auth = _rt.Client.IsAuthenticated && !_busy;
         var claimsReady = auth && _rt.Client.ClaimsKnown;
         var canWh = claimsReady && _rt.Client.CanManageWarehouse;
-        var canStock = claimsReady && _rt.Client.CanAdjustStock;
+        var canPark = claimsReady && _rt.Client.CanPark;
+        var canReadStock = claimsReady && _rt.Client.CanReadStock;
         var canAudit = claimsReady && _rt.Client.CanVerifyAudit;
         var canUsers = claimsReady && _rt.Client.CanReadUsers;
+        var canChat = claimsReady && _rt.Client.CanChatRead;
 
-        CreateWhButton.IsEnabled = canWh;
-        ParkButton.IsEnabled = canStock;
-        UnparkButton.IsEnabled = canStock;
-        ExportRegistrosCsvButton.IsEnabled = canAudit;
-        ExportRegistrosJsonButton.IsEnabled = canAudit;
-        RefreshUsersButton.IsEnabled = canUsers;
+        var canCatalog = claimsReady && _rt.Client.IsAdminOrGerente;
+        var canBrand = claimsReady && _rt.Client.CanManageBrand;
+
+        ChatButton.IsEnabled = canChat && !_busy;
+        ChatButton.Visibility = canChat ? Visibility.Visible : Visibility.Collapsed;
+        UpdateChatBadge();
+        CreateWhButton.IsEnabled = canWh && !_busy;
+        ParkButton.IsEnabled = canPark && !_busy;
+        UnparkButton.IsEnabled = canPark && !_busy;
+        ScanBinButton.IsEnabled = auth && !_busy;
+        OrphansButton.IsEnabled = canReadStock && !_busy;
+        MapOrphansButton.IsEnabled = canReadStock && !_busy;
+        MapHoldButton.IsEnabled = claimsReady
+            && _rt.Client.HasPermission(LogiPermissions.LocationManage)
+            && _selectedCell is not null
+            && !_busy;
+        ExportRegistrosCsvButton.IsEnabled = canAudit && !_busy;
+        ExportRegistrosJsonButton.IsEnabled = canAudit && !_busy;
+        RefreshUsersButton.IsEnabled = canUsers && !_busy;
+        AppCatalogButton.IsEnabled = canCatalog && !_busy;
+        AppCatalogButton.Visibility = canCatalog ? Visibility.Visible : Visibility.Collapsed;
+        RefreshWhButton.IsEnabled = canReadStock && !_busy;
+        RefreshCurrentButton.IsEnabled = canReadStock && !_busy;
+        RefreshHistoryButton.IsEnabled = canReadStock && !_busy;
+        RefreshRegistrosButton.IsEnabled = canReadStock && !_busy;
+        LabelResolveButton.IsEnabled = canReadStock && !_busy;
+        LabelPreviewButton.IsEnabled = canReadStock && !_busy;
+        LabelPrintButton.IsEnabled = canReadStock && !_busy;
+        BrandPickLogoButton.IsEnabled = canBrand;
+        BrandClearLogoButton.IsEnabled = canBrand;
+        BrandSaveButton.IsEnabled = canBrand;
+        BrandResetButton.IsEnabled = canBrand && !_busy;
+        BrandOpenFolderButton.IsEnabled = canBrand;
+        BrandProductBox.IsEnabled = canBrand;
+        BrandDisplayBox.IsEnabled = canBrand;
+        BrandAppTitleBox.IsEnabled = canBrand;
+        BrandTaglineBox.IsEnabled = canBrand;
+        BrandAccentBox.IsEnabled = canBrand;
+        BrandAccentDeepBox.IsEnabled = canBrand;
 
         ParkModelBox.IsEnabled = !_busy;
         ParkBinBox.IsEnabled = !_busy;
@@ -535,17 +714,26 @@ public partial class MainWindow : Window
         MapZoneColorBox.IsEnabled = !_busy;
 
         CreateWhButton.ToolTip = canWh ? null : L["NeedPermission"];
-        ParkButton.ToolTip = canStock ? L["Park"] : L["NeedPermission"];
-        UnparkButton.ToolTip = canStock ? L["Unpark"] : L["NeedPermission"];
+        ParkButton.ToolTip = canPark ? L["Park"] : L["NeedPermission"];
+        UnparkButton.ToolTip = canPark ? L["Unpark"] : L["NeedPermission"];
         ExportRegistrosCsvButton.ToolTip = canAudit ? L["ExportCsv"] : L["NeedPermission"];
         ExportRegistrosJsonButton.ToolTip = canAudit ? L["ExportJson"] : L["NeedPermission"];
         RefreshUsersButton.ToolTip = canUsers ? L["Refresh"] : L["NeedPermission"];
+        RefreshWhButton.ToolTip = canReadStock ? L["Refresh"] : L["NeedPermission"];
+        RefreshCurrentButton.ToolTip = canReadStock ? L["Refresh"] : L["NeedPermission"];
+        RefreshHistoryButton.ToolTip = canReadStock ? L["Refresh"] : L["NeedPermission"];
+        RefreshRegistrosButton.ToolTip = canReadStock ? L["Refresh"] : L["NeedPermission"];
+        LabelResolveButton.ToolTip = canReadStock ? L["LabelResolve"] : L["NeedPermission"];
+        LabelPreviewButton.ToolTip = canReadStock ? L["LabelPreviewBtn"] : L["NeedPermission"];
+        LabelPrintButton.ToolTip = canReadStock ? L["LabelPrint"] : L["NeedPermission"];
 
         var missing = new List<string>();
         if (claimsReady)
         {
+            if (!_rt.Client.CanReadStock) missing.Add(L["PermStockRead"]);
             if (!_rt.Client.CanManageWarehouse) missing.Add(L["PermWarehouse"]);
-            if (!_rt.Client.CanAdjustStock) missing.Add(L["PermStock"]);
+            if (!_rt.Client.CanPark) missing.Add(L["PermStock"]);
+            if (!_rt.Client.CanManageMaterial) missing.Add(L["PermMaterial"]);
             if (!_rt.Client.CanVerifyAudit) missing.Add(L["PermAudit"]);
             if (!_rt.Client.CanReadUsers) missing.Add(L["PermUsers"]);
         }
@@ -610,6 +798,31 @@ public partial class MainWindow : Window
         MapExportButton.IsEnabled = !busy;
         MapImportButton.IsEnabled = !busy;
         MapRefreshButton.IsEnabled = !busy;
+        if (!busy)
+        {
+            ApplyPermissionGates();
+            UpdateSessionStatus();
+            return;
+        }
+
+        RefreshUsersButton.IsEnabled = false;
+        RefreshWhButton.IsEnabled = false;
+        RefreshCurrentButton.IsEnabled = false;
+        RefreshHistoryButton.IsEnabled = false;
+        RefreshRegistrosButton.IsEnabled = false;
+        LabelResolveButton.IsEnabled = false;
+        LabelPreviewButton.IsEnabled = false;
+        LabelPrintButton.IsEnabled = false;
+        ParkButton.IsEnabled = false;
+        UnparkButton.IsEnabled = false;
+        ScanBinButton.IsEnabled = false;
+        OrphansButton.IsEnabled = false;
+        MapOrphansButton.IsEnabled = false;
+        MapHoldButton.IsEnabled = false;
+        CreateWhButton.IsEnabled = false;
+        ExportRegistrosCsvButton.IsEnabled = false;
+        ExportRegistrosJsonButton.IsEnabled = false;
+        BrandResetButton.IsEnabled = false;
         UpdateSessionStatus();
     }
 
@@ -675,6 +888,7 @@ public partial class MainWindow : Window
             PasswordBox.Password = "";
             UpdateSessionStatus();
             ShowStatusOk(Loc.Instance["Connected"]);
+            await StartChatSessionAsync();
             await RefreshDataAsync(force: true);
         }
         catch (Exception ex)
@@ -688,12 +902,47 @@ public partial class MainWindow : Window
         }
     }
 
+    private void Chat_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_rt.Client.IsAuthenticated || !_rt.Client.CanChatRead)
+        {
+            ShowStatusError("Sin permiso de chat (Chat.Read).");
+            return;
+        }
+
+        _chatUnread = 0;
+        UpdateChatBadge();
+        if (_openChat is { IsLoaded: true })
+        {
+            _openChat.Activate();
+            return;
+        }
+
+        _openChat = new ChatWindow(_rt.Client, _rt.ChatHub) { Owner = this };
+        _openChat.Closed += (_, _) =>
+        {
+            _openChat = null;
+            _ = RefreshChatUnreadFromServerAsync();
+        };
+        _openChat.Show();
+    }
+
     private async void Logout_Click(object sender, RoutedEventArgs e)
     {
+        if (_busy) return;
+        var L = Loc.Instance;
+        if (MessageBox.Show(
+                L["LogoutConfirm"],
+                L["Confirm"],
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question) != MessageBoxResult.Yes)
+            return;
+
         if (!TryBeginBusy()) return;
         try
         {
             try { await _rt.Client.LogoutServerAsync(); } catch { /* ignore */ }
+            await StopChatSessionAsync();
             _rt.Client.ClearSession();
             _rt.Settings.ClearSession();
             _rt.Settings.Save();
@@ -711,11 +960,94 @@ public partial class MainWindow : Window
         }
     }
 
+    private async Task StartChatSessionAsync()
+    {
+        if (!_rt.Client.CanChatRead) return;
+        try
+        {
+            await _rt.ChatHub.StartSessionAsync();
+            await RefreshChatUnreadFromServerAsync();
+            if (!_rt.ChatHub.IsConnected)
+            {
+                var detail = string.IsNullOrWhiteSpace(_rt.ChatHub.LastError)
+                    ? "historial REST disponible"
+                    : _rt.ChatHub.LastError;
+                ShowActionStatus($"Chat hub no conectado ({detail}).", ok: false);
+            }
+        }
+        catch (Exception ex)
+        {
+            ShowActionStatus($"Chat hub: {ex.Message}. Historial REST disponible.", ok: false);
+        }
+    }
+
+    private async Task StopChatSessionAsync()
+    {
+        _chatUnread = 0;
+        UpdateChatBadge();
+        try { await _rt.ChatHub.DisconnectAsync(); } catch { /* ignore */ }
+    }
+
+    private async Task RefreshChatUnreadFromServerAsync()
+    {
+        if (!_rt.Client.IsAuthenticated || !_rt.Client.CanChatRead) return;
+        try
+        {
+            var channels = await _rt.Client.GetChatChannelsAsync();
+            _chatUnread = channels.Sum(c => Math.Max(0, c.UnreadCount));
+            UpdateChatBadge();
+        }
+        catch
+        {
+            /* badge best-effort */
+        }
+    }
+
+    private void OnSessionChatMessage(Shared.Dtos.ChatMessageDto message)
+    {
+        if (message.AuthorUserId == _rt.Client.UserId) return;
+        Dispatcher.Invoke(() =>
+        {
+            var chatOpen = _openChat is { IsLoaded: true, IsVisible: true };
+            if (!chatOpen)
+            {
+                _chatUnread++;
+                UpdateChatBadge();
+                ChatToast.Show($"Chat: {message.AuthorUserName}", message.Body);
+            }
+        });
+    }
+
+    private void UpdateChatBadge()
+    {
+        if (ChatButton is null) return;
+        ChatButton.Content = _chatUnread > 0 ? $"Chat ({_chatUnread})" : "Chat";
+    }
+
     private void SaveSettings_Click(object sender, RoutedEventArgs e)
     {
         SaveSettingsFromUi(true);
         try { _rt.Client.Configure(_rt.Settings.ServerUrl); } catch { /* ignore */ }
         ShowStatusOk(Loc.Instance["SettingsSaved"]);
+    }
+
+    private async void AppCatalog_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy || !_rt.Client.IsAuthenticated || !_rt.Client.IsAdminOrGerente)
+            return;
+
+        try
+        {
+            if (await AppCatalogDialog.ShowAsync(this, _rt.Client, _rt.Catalog, "Campa") == true)
+            {
+                ShowActionStatus(Loc.Instance["AppCatalogSaved"], ok: true);
+                await RefreshDataAsync(force: true);
+            }
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(Loc.Instance.FormatError(ex), Title);
+        }
     }
 
     private async void CreateWarehouse_Click(object sender, RoutedEventArgs e)
@@ -738,6 +1070,14 @@ public partial class MainWindow : Window
             MessageBox.Show(Loc.Instance["InvalidWarehouse"], Title);
             return;
         }
+
+        var L = Loc.Instance;
+        if (MessageBox.Show(
+                string.Format(L["CreateWhConfirm"], name, rows, cols),
+                L["Confirm"],
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question) != MessageBoxResult.Yes)
+            return;
 
         if (!TryBeginBusy()) return;
         try
@@ -820,12 +1160,23 @@ public partial class MainWindow : Window
             UpdateEmptyHints();
             return;
         }
-        if ((!force && _busy) || _refreshing) return;
+        if (!force && _busy) return;
+        if (_rt.Client.ClaimsKnown && !_rt.Client.CanReadStock)
+        {
+            UpdateSessionStatus();
+            ApplyPermissionGates();
+            return;
+        }
+
+        // force:true after park must not be dropped by an in-flight poll.
+        if (_refreshing && !force) return;
+        var generation = ++_refreshGeneration;
         _refreshing = true;
         try
         {
             var L = Loc.Instance;
             var warehouses = await _rt.Mapper.GetWarehousesAsync();
+            if (generation != _refreshGeneration) return;
             _warehouses.Clear();
             foreach (var w in warehouses)
             {
@@ -836,6 +1187,9 @@ public partial class MainWindow : Window
                     Name = w.Name,
                     Rows = w.Rows,
                     Columns = w.Columns,
+                    SpanRows = w.SpanRows,
+                    SpanColumns = w.SpanColumns,
+                    InactiveSlots = ParseInactiveSlots(w.InactiveSlots),
                     GridText = $"{w.Rows}×{w.Columns}",
                     SiteKind = w.SiteKind,
                 });
@@ -855,6 +1209,7 @@ public partial class MainWindow : Window
                 try
                 {
                     var users = await _rt.Client.GetUsersAsync();
+                    if (generation != _refreshGeneration) return;
                     foreach (var u in users)
                     {
                         _users.Add(new UserRowVm
@@ -872,18 +1227,23 @@ public partial class MainWindow : Window
                 }
             }
 
+            var current = await _rt.Mapper.GetCurrentAsync();
+            if (generation != _refreshGeneration) return;
             _current.Clear();
-            foreach (var v in await _rt.Mapper.GetCurrentAsync())
+            foreach (var v in current)
                 _current.Add(ToVm(v));
 
             var filter = HistoryFilter.Text?.Trim() ?? "";
+            var history = await _rt.Mapper.GetHistoryAsync(filter, 300);
+            if (generation != _refreshGeneration) return;
             _history.Clear();
-            foreach (var v in await _rt.Mapper.GetHistoryAsync(filter, 300))
+            foreach (var v in history)
                 _history.Add(ToVm(v));
 
             var regFilter = RegistrosFilter.Text?.Trim() ?? "";
             var kind = (RegistrosKindBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "all";
             var (log, auditLimited) = await _rt.Mapper.GetActivityLogAsync(regFilter, kind, 300);
+            if (generation != _refreshGeneration) return;
             _registros.Clear();
             foreach (var e in log)
             {
@@ -893,7 +1253,7 @@ public partial class MainWindow : Window
                     : e.Detail;
                 _registros.Add(new ActivityRowVm
                 {
-                    TimeLocal = e.Utc.ToLocalTime().ToString("g"),
+                    TimeLocal = TimestampText.FormatLocal(e.Utc),
                     UserDisplayName = e.UserDisplayName,
                     Kind = kindLabel,
                     Detail = detail,
@@ -915,18 +1275,21 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            ShowStatusError(Loc.Instance["Error"] + ": " + Loc.Instance.FormatError(ex));
+            if (generation == _refreshGeneration)
+                ShowStatusError(Loc.Instance["Error"] + ": " + Loc.Instance.FormatError(ex));
         }
         finally
         {
-            _refreshing = false;
+            if (generation == _refreshGeneration)
+                _refreshing = false;
         }
     }
 
     private void UpdateEmptyHints()
     {
-        EmptyCurrentHint.Visibility = _current.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        CurrentGrid.Visibility = _current.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        var shown = CurrentShownCount();
+        EmptyCurrentHint.Visibility = shown == 0 ? Visibility.Visible : Visibility.Collapsed;
+        CurrentGrid.Visibility = shown == 0 ? Visibility.Collapsed : Visibility.Visible;
         EmptyHistoryHint.Visibility = _history.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         HistoryGrid.Visibility = _history.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         EmptyRegistrosHint.Visibility = _registros.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -942,6 +1305,117 @@ public partial class MainWindow : Window
             EmptyUsersHint.Text = Loc.Instance["EmptyUsers"];
             EmptyUsersHint.Visibility = _users.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             UsersGrid.Visibility = _users.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        }
+    }
+
+    private void WireCurrentBinFilter()
+    {
+        var view = CollectionViewSource.GetDefaultView(_current);
+        view.Filter = obj =>
+        {
+            if (obj is not VehicleRowVm row) return false;
+            var q = CurrentBinFilter.Text?.Trim() ?? "";
+            return q.Length == 0 || row.Bin.Contains(q, StringComparison.OrdinalIgnoreCase);
+        };
+        CurrentBinFilter.TextChanged += (_, _) =>
+        {
+            CollectionViewSource.GetDefaultView(_current).Refresh();
+            UpdateEmptyHints();
+        };
+    }
+
+    private int CurrentShownCount()
+    {
+        var n = 0;
+        foreach (var _ in CollectionViewSource.GetDefaultView(_current))
+            n++;
+        return n;
+    }
+
+    private static HashSet<(int Row, int Col)> ParseInactiveSlots(IEnumerable<string>? slots)
+    {
+        var set = new HashSet<(int Row, int Col)>();
+        if (slots is null) return set;
+        foreach (var slot in slots)
+        {
+            var parts = (slot ?? "").Split('-', 2);
+            if (parts.Length == 2
+                && int.TryParse(parts[0], out var row)
+                && int.TryParse(parts[1], out var col)
+                && row > 0 && col > 0)
+                set.Add((row, col));
+        }
+
+        return set;
+    }
+
+    private void ScanBin_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy) return;
+        var L = Loc.Instance;
+        var box = new TextBox { Margin = new Thickness(0, 8, 0, 8), MinHeight = 28 };
+        var ok = new Button { Content = L["ScanBinUse"], MinWidth = 90, IsDefault = true, Margin = new Thickness(0, 0, 8, 0) };
+        var cancel = new Button { Content = L["Cancel"], MinWidth = 90, IsCancel = true };
+        var buttons = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Children = { ok, cancel },
+        };
+        var panel = new StackPanel { Margin = new Thickness(16) };
+        panel.Children.Add(new TextBlock { Text = L["ScanBinHint"], TextWrapping = TextWrapping.Wrap });
+        panel.Children.Add(box);
+        panel.Children.Add(buttons);
+        var dlg = new Window
+        {
+            Title = L["ScanBinTitle"],
+            Width = 420,
+            SizeToContent = SizeToContent.Height,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Owner = this,
+            ResizeMode = ResizeMode.NoResize,
+            Content = panel,
+        };
+        ok.Click += (_, _) => { dlg.DialogResult = true; dlg.Close(); };
+        box.Loaded += (_, _) => box.Focus();
+        if (dlg.ShowDialog() != true) return;
+        var bin = ParkingMapper.BinFromScan(box.Text);
+        if (string.IsNullOrWhiteSpace(bin))
+        {
+            MessageBox.Show(L["Err_bin_min_4"], Title);
+            return;
+        }
+
+        ParkBinBox.Text = bin;
+        ShowStatusOk(L["ScanBinOk"]);
+    }
+
+    private async void Orphans_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy) return;
+        if (!_rt.Client.IsAuthenticated)
+        {
+            MessageBox.Show(Loc.Instance["NeedLogin"], Title);
+            return;
+        }
+        if (!_rt.Client.CanReadStock)
+        {
+            MessageBox.Show(Loc.Instance["NeedPermission"], Title);
+            return;
+        }
+
+        if (!TryBeginBusy()) return;
+        try
+        {
+            await OrphansDialog.ShowAsync(this, _rt.Mapper, _rt.Client);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(Loc.Instance.FormatError(ex), Title);
+        }
+        finally
+        {
+            SetBusy(false);
         }
     }
 
@@ -1050,10 +1524,11 @@ public partial class MainWindow : Window
         Position = v.Position,
         UserDisplayName = v.UserDisplayName,
         CreatedAtUtc = v.CreatedAtUtc,
-        TimeLocal = v.CreatedAtUtc.ToLocalTime().ToString("g"),
+        TimeLocal = TimestampText.FormatLocal(v.CreatedAtUtc),
         Latitude = v.Latitude,
         Longitude = v.Longitude,
-        GpsText = v.Latitude.HasValue && v.Longitude.HasValue ? $"{v.Latitude:F5}, {v.Longitude:F5}" : "—"
+        GpsText = v.Latitude.HasValue && v.Longitude.HasValue ? $"{v.Latitude:F5}, {v.Longitude:F5}" : "—",
+        StockStatus = v.StockStatus,
     };
 
     private void CurrentGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -1082,7 +1557,7 @@ public partial class MainWindow : Window
             MessageBox.Show(Loc.Instance["NeedLogin"], Title);
             return;
         }
-        if (!_rt.Client.CanAdjustStock)
+        if (!_rt.Client.CanPark)
         {
             MessageBox.Show(Loc.Instance["NeedPermission"], Title);
             return;
@@ -1098,14 +1573,39 @@ public partial class MainWindow : Window
             return;
         }
 
+        var L = Loc.Instance;
+        var model = (ParkModelBox.Text ?? "").Trim();
+        var bin = (ParkBinBox.Text ?? "").Trim();
+        var whVm = ParkWarehouseBox.SelectedItem as WarehouseRowVm;
+        var whName = whVm?.Name ?? "";
+        var gridRows = whVm?.Rows ?? 0;
+        var gridCols = whVm?.Columns ?? 0;
+        if (gridRows > 0 && gridCols > 0 && (row > gridRows || pos > gridCols))
+        {
+            var newRows = Math.Max(gridRows, row);
+            var newCols = Math.Max(gridCols, pos);
+            if (MessageBox.Show(
+                    string.Format(L["ParkExpandGridConfirm"], gridRows, gridCols, newRows, newCols),
+                    L["Confirm"],
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Question) != MessageBoxResult.Yes)
+                return;
+        }
+        if (MessageBox.Show(
+                string.Format(L["ParkConfirm"], model, bin, row, pos, whName),
+                L["Confirm"],
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question) != MessageBoxResult.Yes)
+            return;
+
         if (!TryBeginBusy()) return;
         try
         {
             await _rt.Mapper.ParkAsync(new VehicleUpdateRequest
             {
                 WarehouseId = warehouseId,
-                Model = (ParkModelBox.Text ?? "").Trim(),
-                Bin = (ParkBinBox.Text ?? "").Trim(),
+                Model = model,
+                Bin = bin,
                 Color = string.IsNullOrWhiteSpace(ParkColorBox.Text) ? null : ParkColorBox.Text.Trim(),
                 Row = row,
                 Position = pos,
@@ -1132,7 +1632,7 @@ public partial class MainWindow : Window
             MessageBox.Show(Loc.Instance["NeedLogin"], Title);
             return;
         }
-        if (!_rt.Client.CanAdjustStock)
+        if (!_rt.Client.CanPark)
         {
             MessageBox.Show(Loc.Instance["NeedPermission"], Title);
             return;
@@ -1190,6 +1690,9 @@ public partial class MainWindow : Window
         public string Name { get; set; } = "";
         public int Rows { get; set; }
         public int Columns { get; set; }
+        public int SpanRows { get; set; }
+        public int SpanColumns { get; set; }
+        public HashSet<(int Row, int Col)> InactiveSlots { get; set; } = [];
         public string GridText { get; set; } = "";
         public string SiteKind { get; set; } = "";
     }
@@ -1217,6 +1720,7 @@ public partial class MainWindow : Window
         public string GpsText { get; set; } = "";
         public double? Latitude { get; set; }
         public double? Longitude { get; set; }
+        public string? StockStatus { get; set; }
     }
 
     private sealed class ActivityRowVm
