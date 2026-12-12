@@ -64,8 +64,11 @@ public partial class ChatWindow : Window
             if (_client.CanReadUsers && _client.CanChatPost)
             {
                 var users = await _client.GetUsersAsync();
+                var floor = (await _client.ListFloorPresenceAsync())
+                    .Select(row => row.UserId)
+                    .ToHashSet();
                 UserCombo.ItemsSource = users
-                    .Where(u => u.Id != _client.UserId && u.IsActive)
+                    .Where(u => u.Id != _client.UserId && u.IsActive && floor.Contains(u.Id))
                     .OrderBy(u => u.DisplayName)
                     .ToList();
             }

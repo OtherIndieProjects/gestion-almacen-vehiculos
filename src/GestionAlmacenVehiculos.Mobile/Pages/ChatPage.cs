@@ -129,8 +129,11 @@ public sealed class ChatPage : ContentPage
 
             if (_logi.CanReadUsers && _logi.CanChatPost)
             {
+                var floor = (await _logi.ListFloorPresenceAsync())
+                    .Select(row => row.UserId)
+                    .ToHashSet();
                 _users = (await _logi.GetUsersAsync())
-                    .Where(u => u.Id != _logi.UserId && u.IsActive)
+                    .Where(u => u.Id != _logi.UserId && u.IsActive && floor.Contains(u.Id))
                     .OrderBy(u => u.DisplayName)
                     .ToList();
                 _userPicker.ItemsSource = _users.Select(u => u.DisplayName).ToList();

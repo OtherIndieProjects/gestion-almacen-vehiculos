@@ -78,6 +78,13 @@ public partial class MainWindow
         if (!TryBeginBusy()) return;
         try
         {
+            var device = await _rt.Client.ScanAsync(bin);
+            if (device?.Kind is "Scale" or "Dimensioner" or "Infrared" or "Rfid")
+            {
+                LabelStatusText.Text = string.IsNullOrWhiteSpace(device.ResolvedLabel) ? device.Kind : device.ResolvedLabel;
+                return;
+            }
+
             var current = await _rt.Mapper.GetCurrentAsync();
             var hit = current.FirstOrDefault(v =>
                 string.Equals(v.Bin, bin, StringComparison.OrdinalIgnoreCase));

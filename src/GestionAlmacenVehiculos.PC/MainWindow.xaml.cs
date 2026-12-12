@@ -19,6 +19,7 @@ namespace GestionAlmacenVehiculos.PC;
 public partial class MainWindow : Window
 {
     private readonly PcRuntime _rt = PcRuntime.Instance;
+    private readonly ScalePort _scale;
     private readonly DispatcherTimer _refreshTimer = new() { Interval = TimeSpan.FromSeconds(8) };
     private readonly ObservableCollection<WarehouseRowVm> _warehouses = [];
     private readonly ObservableCollection<UserRowVm> _users = [];
@@ -37,6 +38,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        _scale = new ScalePort(line => Dispatcher.BeginInvoke(() => AcceptScaleLine(line)));
         WarehousesGrid.ItemsSource = _warehouses;
         UsersGrid.ItemsSource = _users;
         CurrentGrid.ItemsSource = _current;
@@ -154,6 +156,10 @@ public partial class MainWindow : Window
     {
         ServerUrlBox.Text = _rt.Settings.ServerUrl;
         UsernameBox.Text = _rt.Settings.Username;
+        ScalePortBox.Text = _rt.Settings.ScalePort;
+        ScaleBaudBox.Text = _rt.Settings.ScaleBaud.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        LabelPrinterBox.Text = _rt.Settings.LabelPrinter;
+        ApplyScalePort();
         UpdateSessionStatus();
         if (_rt.Client.IsAuthenticated)
         {
@@ -185,6 +191,7 @@ public partial class MainWindow : Window
         _rt.ChatHub.MessageReceived -= OnSessionChatMessage;
         _ = StopChatSessionAsync();
         SaveSettingsFromUi(true);
+        _scale.Dispose();
     }
 
     private void ApplyLanguage()
@@ -232,6 +239,10 @@ public partial class MainWindow : Window
         BrandPathHintText.Text = $"{L["BrandPathHint"]}\n{_rt.BrandWriteDirectory}";
         ApplyMapLanguage(L);
         LblServerUrl.Text = L["ServerUrl"];
+        LblScalePort.Text = L["ScalePort"];
+        LblScaleBaud.Text = L["ScaleBaud"];
+        LblLabelPrinter.Text = L["LabelPrinter"];
+        ScaleHintText.Text = L["ScaleHint"];
         LblUsername.Text = L["Username"];
         LblPassword.Text = L["Password"];
         TestServerButton.Content = L["CheckUrl"];
@@ -565,7 +576,54 @@ public partial class MainWindow : Window
     {
         _rt.Settings.ServerUrl = ServerUrlBox.Text.Trim().TrimEnd('/');
         _rt.Settings.Username = UsernameBox.Text.Trim();
+        _rt.Settings.ScalePort = (ScalePortBox.Text ?? "").Trim();
+        _rt.Settings.ScaleBaud = int.TryParse(ScaleBaudBox.Text, out var baud) ? baud : 9600;
+        _rt.Settings.LabelPrinter = (LabelPrinterBox.Text ?? "").Trim();
         if (persist) _rt.Settings.Save();
+        ApplyScalePort();
+    }
+
+    private void ApplyScalePort()
+    {
+        try
+        {
+            _scale.Open(_rt.Settings.ScalePort, _rt.Settings.ScaleBaud);
+        }
+        catch (Exception ex)
+        {
+            ShowStatusError(ex.Message);
+        }
+    }
+
+    private void AcceptScaleLine(string line)
+    {
+        if (PanelLabels.Visibility == Visibility.Visible)
+        {
+            LabelBinBox.Text = line;
+            LabelResolve_Click(this, new RoutedEventArgs());
+            return;
+        }
+
+        _ = ShowScaleOnYardAsync(line);
+    }
+
+    private async Task ShowScaleOnYardAsync(string line)
+    {
+        if (!_rt.Client.IsAuthenticated)
+        {
+            ShowStatusOk(line);
+            return;
+        }
+
+        try
+        {
+            var hit = await _rt.Client.ScanAsync(line);
+            ShowStatusOk(string.IsNullOrWhiteSpace(hit?.ResolvedLabel) ? line : hit.ResolvedLabel);
+        }
+        catch (Exception ex)
+        {
+            ShowStatusError(Loc.Instance.FormatError(ex));
+        }
     }
 
     private void UpdateSessionStatus()

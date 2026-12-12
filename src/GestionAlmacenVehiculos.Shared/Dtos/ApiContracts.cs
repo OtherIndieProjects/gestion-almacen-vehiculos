@@ -117,6 +117,7 @@ public static class LogiApiPaths
     public const string AuditEntries = "/api/v1/internal/audit/entries";
     public const string AuditEntriesExport = "/api/v1/internal/audit/entries/export";
     public const string LabelsPng = "/api/v1/internal/labels.png";
+    public const string RfScan = "/api/v1/internal/rf/scan";
 
     public static string WarehouseLocations(Guid warehouseId) =>
         $"/api/v1/internal/warehouses/{warehouseId:D}/locations";
@@ -132,6 +133,7 @@ public static class LogiApiPaths
 
     public const string ChatChannels = "/api/v1/internal/chat/channels";
     public const string ChatDirect = "/api/v1/internal/chat/direct";
+    public const string FloorPresence = "/api/v1/internal/floor/presence";
     public const string ChatHub = "/hubs/chat";
 
     public static string ChatMessages(Guid channelId) =>
@@ -139,6 +141,14 @@ public static class LogiApiPaths
 
     public static string ChatRead(Guid channelId) =>
         $"/api/v1/internal/chat/channels/{channelId:D}/read";
+}
+
+public sealed class FloorPresenceDto
+{
+    public Guid UserId { get; set; }
+    public string Department { get; set; } = "";
+    public string ClientApp { get; set; } = "";
+    public DateTimeOffset SeenUtc { get; set; }
 }
 
 public sealed class ChatChannelDto

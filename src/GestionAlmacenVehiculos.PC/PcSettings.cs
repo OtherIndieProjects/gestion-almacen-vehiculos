@@ -36,6 +36,9 @@ public sealed class PcSettings
 
     public string? UserId { get; set; }
     public string? DisplayName { get; set; }
+    public string ScalePort { get; set; } = "";
+    public int ScaleBaud { get; set; } = 9600;
+    public string LabelPrinter { get; set; } = "";
 
     public static PcSettings Load()
     {

@@ -374,6 +374,18 @@ public sealed class LogiClient : IDisposable
     public async Task<List<LogiMaterialRow>> ListMaterialsAsync(CancellationToken ct = default) =>
         await GetJsonAuthAsync<List<LogiMaterialRow>>(LogiApiPaths.Materials, ct) ?? [];
 
+    public async Task<VehicleScanHit?> ScanAsync(string code, CancellationToken ct = default)
+    {
+        var res = await PostJsonAuthAsync(LogiApiPaths.RfScan, new { code }, ct);
+        if (res.StatusCode == HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+
+        await EnsureSuccess(res, "scan_failed", ct);
+        return await res.Content.ReadFromJsonAsync<VehicleScanHit>(JsonOptions, ct);
+    }
+
     public async Task<LogiMaterialRow> CreateMaterialAsync(
         string code,
         string displayName,
@@ -713,6 +725,11 @@ public sealed class LogiClient : IDisposable
         }
     }
 
+    public async Task<List<FloorPresenceDto>> ListFloorPresenceAsync(CancellationToken ct = default)
+    {
+        return await GetJsonAuthAsync<List<FloorPresenceDto>>(LogiApiPaths.FloorPresence, ct) ?? [];
+    }
+
     public async Task<ChatChannelDto> OpenDirectChatAsync(Guid otherUserId, CancellationToken ct = default)
     {
         var res = await SendAuthAsync(
@@ -1011,6 +1028,20 @@ public sealed class GlobalLabelFitException : Exception
 
     public double RecommendedWidthMm { get; }
     public double RecommendedHeightMm { get; }
+}
+
+public sealed class VehicleScanHit
+{
+    public string Code { get; set; } = "";
+    public string Kind { get; set; } = "";
+    public string? ResolvedLabel { get; set; }
+    public decimal? NetKilograms { get; set; }
+    public decimal? LengthCentimetres { get; set; }
+    public decimal? WidthCentimetres { get; set; }
+    public decimal? HeightCentimetres { get; set; }
+    public decimal? Celsius { get; set; }
+    public bool? Stable { get; set; }
+    public string? Epc { get; set; }
 }
 
 public sealed class LogiWarehouseRow

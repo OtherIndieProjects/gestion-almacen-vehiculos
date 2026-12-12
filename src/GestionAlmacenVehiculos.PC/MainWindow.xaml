@@ -76,7 +76,14 @@
           <TextBlock x:Name="LblUsername" Margin="0,0,0,6" Foreground="{StaticResource InkMutedBrush}"/>
           <TextBox x:Name="UsernameBox" Margin="0,0,0,14"/>
           <TextBlock x:Name="LblPassword" Margin="0,0,0,6" Foreground="{StaticResource InkMutedBrush}"/>
-          <PasswordBox x:Name="PasswordBox" Margin="0,0,0,16" KeyDown="PasswordBox_KeyDown"/>
+          <PasswordBox x:Name="PasswordBox" Margin="0,0,0,14" KeyDown="PasswordBox_KeyDown"/>
+          <TextBlock x:Name="LblScalePort" Margin="0,0,0,6" Foreground="{StaticResource InkMutedBrush}"/>
+          <TextBox x:Name="ScalePortBox" Margin="0,0,0,14"/>
+          <TextBlock x:Name="LblScaleBaud" Margin="0,0,0,6" Foreground="{StaticResource InkMutedBrush}"/>
+          <TextBox x:Name="ScaleBaudBox" Margin="0,0,0,14"/>
+          <TextBlock x:Name="LblLabelPrinter" Margin="0,0,0,6" Foreground="{StaticResource InkMutedBrush}"/>
+          <TextBox x:Name="LabelPrinterBox" Margin="0,0,0,8"/>
+          <TextBlock x:Name="ScaleHintText" TextWrapping="Wrap" Foreground="{StaticResource InkMutedBrush}" Margin="0,0,0,16"/>
           <StackPanel Orientation="Horizontal" Margin="0,0,0,16">
             <Button x:Name="TestServerButton" Margin="0,0,8,0" Click="TestServer_Click"/>
             <Button x:Name="LoginButton" Margin="0,0,8,0" Click="Login_Click"/>
