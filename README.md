@@ -23,7 +23,7 @@ Trabaja contra [Logi Compass](https://github.com/OtherIndieProjects/logi-compass
 2. Abre el `.exe` o instala la APK.
 3. Inicia sesión con tu usuario de Logi.
 
-En el PC: **Ubicaciones** (mapa de plazas, Excel Layout/Ocupación/Plano), aparcar/corregir/liberar, historial, **Etiquetas** (BIN Code128/QR o pasaporte de modelo), **Chat** y **Empresa** (nombre/logo; solo Admin o Gerente). El Excel importa solo diseño de zonas (nunca stock).
+En el PC: **Ubicaciones** (mapa de plazas, Excel Layout/Ocupación/Plano), aparcar/corregir/liberar, historial, **Etiquetas** (BIN Code128/QR o pasaporte de modelo), **Chat** y **Empresa** (nombre/logo; solo Admin o Gerente). El Excel importa solo diseño de zonas (nunca stock). **Inventario** abre el mismo panel de la campa con código y cantidad, o «Sin stock.» si no hay existencias.
 
 El catálogo (`catalog.json`) es **local por dispositivo y por app** (no mezclar con el de Productos). Admin/Gerente en PC marca campas/modelos y **Exportar…**; en Android, **Catálogo** → importar ese JSON. Sin importar, el operario móvil ve cero campas.
 
