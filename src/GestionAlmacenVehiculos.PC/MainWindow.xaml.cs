@@ -52,7 +52,11 @@ public partial class MainWindow : Window
             if (!IsLoaded) return;
             _ = RefreshDataAsync();
         };
-        _refreshTimer.Tick += async (_, _) => await RefreshDataAsync();
+        _rt.OpsHub.StockChanged += () => Dispatcher.InvokeAsync(async () =>
+        {
+            _rt.Client.ForgetStock();
+            await RefreshDataAsync();
+        });
         _rt.ChatHub.MessageReceived += OnSessionChatMessage;
         ChatToast.Handler = (title, body) => ShowActionStatus($"{title}: {body}", ok: true);
         InitMapUi();
@@ -182,7 +186,7 @@ public partial class MainWindow : Window
             }
             catch { /* ignore */ }
         }
-        _refreshTimer.Start();
+        _ = _rt.OpsHub.ConnectAsync();
     }
 
     private void Window_Closing(object sender, System.ComponentModel.CancelEventArgs e)
@@ -278,6 +282,7 @@ public partial class MainWindow : Window
         ParkButton.Content = L["Park"];
         UnparkButton.Content = L["Unpark"];
         ScanBinButton.Content = L["ScanBin"];
+        InventoryButton.Content = "Inventario";
         OrphansButton.Content = L["Orphans"];
         LblCurrentBinFilter.Text = L["FilterCurrentBin"];
         LblParkWarehouse.Text = L["ParkWarehouse"];
@@ -463,6 +468,7 @@ public partial class MainWindow : Window
         PanelRegistros.Visibility = Visibility.Collapsed;
         PanelUsers.Visibility = Visibility.Collapsed;
         PanelLabels.Visibility = Visibility.Collapsed;
+        PanelInventory.Visibility = Visibility.Collapsed;
         panel.Visibility = Visibility.Visible;
     }
 
@@ -1210,6 +1216,26 @@ public partial class MainWindow : Window
         }
     }
 
+    private async Task DrainPrintsAsync(string ownerApp)
+    {
+        var printer = _rt.Settings.LabelPrinter;
+        if (string.IsNullOrWhiteSpace(printer))
+            return;
+        try
+        {
+            var jobs = await _rt.Client.PendingPrintsAsync(ownerApp);
+            foreach (var job in jobs)
+            {
+                RawPrinter.Send(printer, System.Text.Encoding.UTF8.GetBytes(job.Payload));
+                await _rt.Client.CompletePrintAsync(job.Id);
+            }
+        }
+        catch
+        {
+            /* la cola se reintenta en el siguiente refresco */
+        }
+    }
+
     private async Task RefreshDataAsync(bool force = false)
     {
         if (!_rt.Client.IsAuthenticated)
@@ -1219,6 +1245,7 @@ public partial class MainWindow : Window
             return;
         }
         if (!force && _busy) return;
+        _rt.Client.ForgetStock();
         if (_rt.Client.ClaimsKnown && !_rt.Client.CanReadStock)
         {
             UpdateSessionStatus();
@@ -1253,6 +1280,15 @@ public partial class MainWindow : Window
                 });
             }
             NoWarehousesHint.Visibility = _warehouses.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            try
+            {
+                await _rt.OpsHub.SubscribeAsync(_warehouses.Select(w => w.Id));
+            }
+            catch
+            {
+                /* el aviso en vivo no bloquea la lectura */
+            }
+            await DrainPrintsAsync("vehiculos");
             var prevWh = ParkWarehouseBox.SelectedValue as Guid?;
             ParkWarehouseBox.ItemsSource = _warehouses.ToList();
             if (prevWh is Guid keep && _warehouses.Any(w => w.Id == keep))
@@ -1446,6 +1482,30 @@ public partial class MainWindow : Window
 
         ParkBinBox.Text = bin;
         ShowStatusOk(L["ScanBinOk"]);
+    }
+
+    private async void Inventory_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_rt.Client.IsAuthenticated)
+        {
+            MessageBox.Show(Loc.Instance["NeedLogin"], Title);
+            return;
+        }
+
+        try
+        {
+            _rt.Client.ForgetStock();
+            var stock = await _rt.Client.ListStockAsync();
+            var rows = stock.Where(row => row.Quantity > 0).ToList();
+            InventoryGrid.ItemsSource = rows;
+            EmptyInventoryHint.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            ShowPanel(PanelInventory);
+            PageTitle.Text = "Inventario";
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(ex.Message, Title);
+        }
     }
 
     private async void Orphans_Click(object sender, RoutedEventArgs e)

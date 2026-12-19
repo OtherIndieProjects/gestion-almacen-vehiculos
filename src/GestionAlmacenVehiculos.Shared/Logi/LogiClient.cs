@@ -514,8 +514,44 @@ public sealed class LogiClient : IDisposable
         return await res.Content.ReadAsByteArrayAsync(ct);
     }
 
-    public async Task<List<LogiStockRow>> ListStockAsync(CancellationToken ct = default) =>
-        await GetJsonAuthAsync<List<LogiStockRow>>(LogiApiPaths.Stock, ct) ?? [];
+    private List<LogiStockRow>? _stockCache;
+    private Guid? _stockCacheWarehouse;
+    private bool _stockCacheValid;
+
+    public void ForgetStock() => _stockCacheValid = false;
+
+    public Task<List<LogiStockRow>> ListStockAsync(CancellationToken ct = default) =>
+        ListStockAsync(null, ct);
+
+    public async Task<List<LogiStockRow>> ListStockAsync(Guid? warehouseId, CancellationToken ct = default)
+    {
+        if (_stockCacheValid && _stockCacheWarehouse == warehouseId && _stockCache is not null)
+            return _stockCache;
+
+        var path = warehouseId is Guid id
+            ? $"{LogiApiPaths.Stock}?warehouseId={id:D}"
+            : LogiApiPaths.Stock;
+        var rows = await GetJsonAuthAsync<List<LogiStockRow>>(path, ct) ?? [];
+        _stockCache = rows;
+        _stockCacheWarehouse = warehouseId;
+        _stockCacheValid = true;
+        return rows;
+    }
+
+    public async Task<List<QueuedPrint>> PendingPrintsAsync(string ownerApp, CancellationToken ct = default) =>
+        await GetJsonAuthAsync<List<QueuedPrint>>(
+            $"/api/v1/internal/devices/print-jobs?ownerApp={Uri.EscapeDataString(ownerApp)}",
+            ct) ?? [];
+
+    public async Task CompletePrintAsync(Guid jobId, CancellationToken ct = default)
+    {
+        var res = await SendAuthAsync(
+            HttpMethod.Post,
+            $"/api/v1/internal/devices/print-jobs/{jobId:D}/done",
+            new { },
+            ct);
+        await EnsureSuccess(res, "print_complete_failed", ct);
+    }
 
     public async Task<List<LogiMovementRow>> ListMovementsAsync(int limit = 200, CancellationToken ct = default) =>
         await GetJsonAuthAsync<List<LogiMovementRow>>($"{LogiApiPaths.StockMovements}?limit={limit}", ct) ?? [];
@@ -876,6 +912,9 @@ public sealed class LogiClient : IDisposable
             return await _http.SendAsync(req, ct);
         }
 
+        if (method != HttpMethod.Get)
+            ForgetStock();
+
         var res = await Once();
         if (res.StatusCode == HttpStatusCode.Unauthorized && await TryRefreshAsync(ct))
         {
@@ -1137,6 +1176,12 @@ public sealed class LogiAuditEntryRow
     public DateTimeOffset Utc { get; set; }
     public string? OldJson { get; set; }
     public string? NewJson { get; set; }
+}
+
+public sealed class QueuedPrint
+{
+    public Guid Id { get; set; }
+    public string Payload { get; set; } = "";
 }
 
 public sealed class LogiAuditPageResponse

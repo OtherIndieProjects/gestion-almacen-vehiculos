@@ -7,12 +7,13 @@
     <UseWPF>true</UseWPF>
     <RootNamespace>GestionAlmacenVehiculos.PC</RootNamespace>
     <AssemblyName>GestionAlmacenVehiculos.PC</AssemblyName>
-    <Product>Vehicle PC</Product>
-    <Company></Company>
-    <Description>Aparcamiento de vehículos (PC) para Logi Compass</Description>
-    <Version>1.2.0</Version>
-    <FileVersion>1.2.0.0</FileVersion>
-    <AssemblyVersion>1.2.0.0</AssemblyVersion>
+    <Product>GestionAlmacenVehiculos</Product>
+    <Company>OtherIndieProjects</Company>
+    <Description>Aparcamiento de vehículos (PC) para LogiCompass</Description>
+    <ApplicationIcon>Assets\GestionAlmacenVehiculos.ico</ApplicationIcon>
+    <Version>1.3.0</Version>
+    <FileVersion>1.3.0.0</FileVersion>
+    <AssemblyVersion>1.3.0.0</AssemblyVersion>
   </PropertyGroup>
 
   <ItemGroup>

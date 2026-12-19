@@ -135,6 +135,7 @@ public static class LogiApiPaths
     public const string ChatDirect = "/api/v1/internal/chat/direct";
     public const string FloorPresence = "/api/v1/internal/floor/presence";
     public const string ChatHub = "/hubs/chat";
+    public const string OperationsHub = "/hubs/operations";
 
     public static string ChatMessages(Guid channelId) =>
         $"/api/v1/internal/chat/channels/{channelId:D}/messages";

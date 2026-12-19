@@ -12,6 +12,7 @@ public sealed class PcRuntime
     public PcSettings Settings { get; } = PcSettings.Load();
     public LogiClient Client { get; } = new();
     public LogiChatHub ChatHub { get; }
+    public LogiOpsHub OpsHub { get; }
     public ParkingMapper Mapper { get; }
     public AppCatalogStore Catalog { get; }
     public BrandProfile Brand { get; private set; } = BrandStore.CreateDefault();
@@ -26,6 +27,7 @@ public sealed class PcRuntime
         var historyPath = Path.Combine(appData, "park-history.json");
         Catalog = new AppCatalogStore(Path.Combine(appData, "catalog.json"));
         ChatHub = new LogiChatHub(Client);
+        OpsHub = new LogiOpsHub(Client);
         Mapper = new ParkingMapper(Client, historyPath, Catalog);
         Client.AccessTokenRefreshed += () =>
         {

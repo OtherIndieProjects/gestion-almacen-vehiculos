@@ -7,10 +7,10 @@
     <SingleProject>true</SingleProject>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <ApplicationTitle>Vehicle</ApplicationTitle>
+    <ApplicationTitle>GestionAlmacenVehiculos</ApplicationTitle>
     <ApplicationId>com.gestionalmacenvehiculos</ApplicationId>
-    <ApplicationDisplayVersion>1.2</ApplicationDisplayVersion>
-    <ApplicationVersion>3</ApplicationVersion>
+    <ApplicationDisplayVersion>1.3</ApplicationDisplayVersion>
+    <ApplicationVersion>4</ApplicationVersion>
     <SupportedOSPlatformVersion>24.0</SupportedOSPlatformVersion>
     <MauiVersion>9.0.120</MauiVersion>
     <CheckEolTargetFramework>false</CheckEolTargetFramework>
@@ -19,8 +19,8 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <MauiIcon Include="Resources\AppIcon\appicon.svg" ForegroundFile="Resources\AppIcon\appiconfg.svg" Color="#0F766E" />
-    <MauiSplashScreen Include="Resources\Splash\splash.svg" Color="#0F766E" BaseSize="128,128" />
+    <MauiIcon Include="Resources\AppIcon\appicon.svg" ForegroundFile="Resources\AppIcon\appiconfg.svg" Color="#0F2744" />
+    <MauiSplashScreen Include="Resources\Splash\splash.svg" Color="#0F2744" BaseSize="128,128" />
   </ItemGroup>
 
   <ItemGroup>

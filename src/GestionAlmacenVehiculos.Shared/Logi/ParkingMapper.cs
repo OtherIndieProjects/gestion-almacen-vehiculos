@@ -15,8 +15,6 @@ public sealed class ParkingMapper
     internal const string ParkReasonPrefix = "vehiculos:";
     internal const string UnparkReasonPrefix = "vehiculos-unpark:";
     private const string ClearReason = "vehiculos-clear";
-    private const string LegacyParkReasonPrefix = "kngloo:";
-    private const string LegacyUnparkReasonPrefix = "kngloo-unpark:";
 
     private readonly LogiClient _logi;
     private readonly LocalParkHistory _history;
@@ -865,12 +863,8 @@ public sealed class ParkingMapper
         foreach (var mv in movements.OrderByDescending(m => m.PostedUtc))
         {
             var reason = mv.Reason ?? "";
-            var unparkPrefix = MatchPrefix(reason, UnparkReasonPrefix, LegacyUnparkReasonPrefix);
-            var parkPrefix = unparkPrefix is null
-                ? MatchPrefix(reason, ParkReasonPrefix, LegacyParkReasonPrefix)
-                : null;
-            var isUnpark = unparkPrefix is not null;
-            var isPark = parkPrefix is not null;
+            var isUnpark = reason.StartsWith(UnparkReasonPrefix, StringComparison.Ordinal);
+            var isPark = !isUnpark && reason.StartsWith(ParkReasonPrefix, StringComparison.Ordinal);
             if (!isPark && !isUnpark)
                 continue;
 
@@ -887,7 +881,7 @@ public sealed class ParkingMapper
                 continue;
             }
 
-            var usedPrefix = isUnpark ? unparkPrefix! : parkPrefix!;
+            var usedPrefix = isUnpark ? UnparkReasonPrefix : ParkReasonPrefix;
             var json = reason[usedPrefix.Length..];
             var payload = ParkReason.Parse(json);
             if (isUnpark && (payload.R < 1 || payload.P < 1))
@@ -933,16 +927,6 @@ public sealed class ParkingMapper
         }
 
         return kept;
-    }
-
-    private static string? MatchPrefix(string reason, params string[] prefixes)
-    {
-        foreach (var prefix in prefixes)
-        {
-            if (reason.StartsWith(prefix, StringComparison.Ordinal))
-                return prefix;
-        }
-        return null;
     }
 
     private async Task<LogiMaterialRow> EnsureMaterialAsync(
@@ -1655,9 +1639,8 @@ public sealed class ParkingMapper
         row = 0;
         position = 0;
         var text = reason ?? "";
-        var prefix = MatchPrefix(text, UnparkReasonPrefix, LegacyUnparkReasonPrefix);
-        if (prefix is null) return false;
-        var payload = ParkReason.Parse(text[prefix.Length..]);
+        if (!text.StartsWith(UnparkReasonPrefix, StringComparison.Ordinal)) return false;
+        var payload = ParkReason.Parse(text[UnparkReasonPrefix.Length..]);
         if (payload.R < 1 || payload.P < 1) return false;
         row = payload.R;
         position = payload.P;

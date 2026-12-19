@@ -12,14 +12,9 @@ public sealed class PcSettings
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "GestionAlmacenVehiculos");
 
-    private static readonly string LegacyAppDataDir = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "GestionAlmacenKngloo");
-
     public static string SettingsPath { get; } = Path.Combine(AppDataDir, "settings.json");
 
     private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("GestionAlmacenVehiculos.PC.v1");
-    private static readonly byte[] LegacyEntropy = Encoding.UTF8.GetBytes("Kngloo.PC.v1");
 
     public string Language { get; set; } = "es";
     public string ServerUrl { get; set; } = "http://127.0.0.1:5088";
@@ -44,7 +39,6 @@ public sealed class PcSettings
     {
         try
         {
-            MigrateLegacyAppDataOnce();
             if (File.Exists(SettingsPath))
             {
                 var loaded = JsonSerializer.Deserialize<PcSettings>(File.ReadAllText(SettingsPath));
@@ -60,27 +54,6 @@ public sealed class PcSettings
         catch { /* ignore */ }
 
         return new PcSettings();
-    }
-
-    private static void MigrateLegacyAppDataOnce()
-    {
-        try
-        {
-            if (Directory.Exists(AppDataDir) || !Directory.Exists(LegacyAppDataDir))
-                return;
-            Directory.CreateDirectory(Path.GetDirectoryName(AppDataDir)!);
-            CopyDirectory(LegacyAppDataDir, AppDataDir);
-        }
-        catch { /* ignore */ }
-    }
-
-    private static void CopyDirectory(string source, string target)
-    {
-        Directory.CreateDirectory(target);
-        foreach (var file in Directory.GetFiles(source))
-            File.Copy(file, Path.Combine(target, Path.GetFileName(file)), overwrite: false);
-        foreach (var dir in Directory.GetDirectories(source))
-            CopyDirectory(dir, Path.Combine(target, Path.GetFileName(dir)));
     }
 
     public void Save()
@@ -182,16 +155,17 @@ public sealed class PcSettings
     private static string? Unprotect(string? protectedB64)
     {
         if (string.IsNullOrWhiteSpace(protectedB64)) return null;
-        var raw = Convert.FromBase64String(protectedB64);
-        foreach (var entropy in new[] { Entropy, LegacyEntropy })
+        try
         {
-            try
-            {
-                var bytes = ProtectedData.Unprotect(raw, entropy, DataProtectionScope.CurrentUser);
-                return Encoding.UTF8.GetString(bytes);
-            }
-            catch { /* try next */ }
+            var bytes = ProtectedData.Unprotect(
+                Convert.FromBase64String(protectedB64),
+                Entropy,
+                DataProtectionScope.CurrentUser);
+            return Encoding.UTF8.GetString(bytes);
         }
-        return null;
+        catch
+        {
+            return null;
+        }
     }
 }
